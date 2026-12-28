@@ -103,7 +103,7 @@ This repo contains no personal data or tokens. When you use the mods:
 
 - **Jira:** the token is kept in the macOS Keychain. The site, email and account name are kept in `~/.config/herdr-app/jira/connection.json`.
 - **GitHub:** uses your `gh` login; the mods store no token.
-- **`claude-usage`** reads your Claude Code login token from the Keychain or `~/.claude/.credentials.json` to ask `api.anthropic.com` for your usage. It passes that token to `curl` as an argument, so the token is briefly visible in your computer's process list.
+- **`claude-usage`** reads your Claude Code login token from the Keychain or `~/.claude/.credentials.json` to ask `api.anthropic.com` for your usage. The request is sent from inside the Herdr app, so the token does not appear in your computer's process list.
 - **`google-ai-quota`** runs `agy usage --json`, and reads Antigravity's log and login file to show which account is in use.
 - **Inbox and workers** are stored in `~/.config/herdr-app/inbox/` and `~/.config/herdr-app/workers/`.
 - **Claude workers** may run the tracker's commands (`workers.py`) without asking each time. All other permissions follow your Claude Code settings.

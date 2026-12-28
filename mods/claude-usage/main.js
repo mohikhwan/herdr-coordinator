@@ -33,12 +33,22 @@ async function readToken() {
 
 const cap = (x) => (x ? String(x).replace(/^claude_/, "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : null);
 
-async function fetchProfile(oauth) {
+// Asks Anthropic with the person's token. Sent from inside the app: as an argument to a program
+// (curl), the token would show in the computer's process list.
+async function ask(cx, path, oauth, ms) {
+  const answer = (async () => {
+    const r = await fetch(`https://api.anthropic.com/api/oauth/${path}`, {
+      headers: { Authorization: `Bearer ${oauth.accessToken}`, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" },
+    });
+    return { status: r.status, text: await r.text() };
+  })();
+  const late = cx.sleep(ms).then(() => { throw new Error("Usage request timed out."); });
+  return Promise.race([answer, late]);
+}
+
+async function fetchProfile(cx, oauth) {
   try {
-    const r = await exec("curl", ["-sS", "--max-time", "10",
-      "-H", `Authorization: Bearer ${oauth.accessToken}`, "-H", "anthropic-beta: oauth-2025-04-20",
-      "https://api.anthropic.com/api/oauth/profile"], { timeout: 15_000 });
-    const j = JSON.parse(r.stdout);
+    const j = JSON.parse((await ask(cx, "profile", oauth, 10_000)).text);
     if (!j?.account) return null;
     return {
       name: j.account.display_name || j.account.full_name || null,
@@ -51,26 +61,14 @@ async function fetchProfile(oauth) {
   } catch { return null; }
 }
 
-async function fetchUsage() {
+async function fetchUsage(cx) {
   const oauth = await readToken();
   if (!oauth?.accessToken) throw new Error("Claude login has no access token.");
-  const profilePromise = fetchProfile(oauth);
-  const r = await exec(
-    "curl",
-    ["-sS", "--max-time", "15", "-w", "\n%{http_code}",
-     "-H", `Authorization: Bearer ${oauth.accessToken}`,
-     "-H", "anthropic-beta: oauth-2025-04-20",
-     "-H", "Accept: application/json",
-     "https://api.anthropic.com/api/oauth/usage"],
-    { timeout: 20_000 },
-  );
-  const out = (r.stdout || "").trimEnd();
-  const nl = out.lastIndexOf("\n");
-  const code = Number(out.slice(nl + 1));
-  const body = out.slice(0, nl);
-  if (code === 401) throw new Error("Claude token expired. Run `claude` once to refresh it.");
-  if (code !== 200) throw new Error(`Usage request failed (${code || r.stderr?.trim() || "no response"}).`);
-  const j = JSON.parse(body);
+  const profilePromise = fetchProfile(cx, oauth);
+  const { status, text } = await ask(cx, "usage", oauth, 15_000);
+  if (status === 401) throw new Error("Claude token expired. Run `claude` once to refresh it.");
+  if (status !== 200) throw new Error(`Usage request failed (${status || "no response"}).`);
+  const j = JSON.parse(text);
   const buckets = [];
   for (const [key, title, sub] of ROWS) {
     const b = j[key];
@@ -119,7 +117,7 @@ export default class ClaudeUsage extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        setShared(DATA_KEY, { at: Date.now(), data: await fetchUsage(), error: null });
+        setShared(DATA_KEY, { at: Date.now(), data: await fetchUsage(cx), error: null });
       } catch (e) {
         const prev = this.snapshot;
         setShared(DATA_KEY, { at: prev?.at ?? Date.now(), data: prev?.data ?? null, error: String(e?.message ?? e).split("\n").at(-1) });
