@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Inbox",
+  "overlay": { "kind": "dialog", "width": 0.95, "height": 0.93 },
+  "palette": [
+    { "title": "Inbox", "command": "mod.open", "args": { "name": "inbox" }, "group": "Inbox", "words": "todo catat tugas review balas note capture" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "place": "none",
+  "title": "Claude Usage",
+  "overlay": { "kind": "dialog", "width": 560, "height": 500 },
+  "palette": [
+    {
+      "title": "Claude Usage",
+      "command": "mod.open",
+      "args": { "name": "claude-usage" },
+      "group": "Usage",
+      "words": "claude anthropic usage limits quota session weekly"
+    }
+  ]
+}

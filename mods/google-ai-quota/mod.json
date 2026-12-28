@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Google AI Quota",
+  "overlay": {
+    "kind": "dialog",
+    "width": 560,
+    "height": 680
+  },
+  "palette": [
+    {
+      "title": "Google AI Quota",
+      "command": "mod.open",
+      "args": {
+        "name": "google-ai-quota"
+      },
+      "group": "Usage",
+      "words": "google ai gemini antigravity agy quota usage limits"
+    }
+  ]
+}

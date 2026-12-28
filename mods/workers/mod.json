@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Workers",
+  "overlay": { "kind": "dialog", "width": 0.95, "height": 0.93 },
+  "palette": [
+    { "title": "Kanban worker", "command": "mod.open", "args": { "name": "workers" }, "group": "Worker", "words": "board status coordinator agent" }
+  ]
+}

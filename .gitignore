@@ -1,0 +1,43 @@
+# Personal herdr-app data, state and settings: never part of this repo.
+/data/
+/inbox/
+/workers/
+/jira/
+shared.json
+shared.json.corrupt-*
+view.json
+seen.json
+window.json
+windows.json
+installed.json
+settings.json
+AGENTS.local.md
+update-notes*
+*.error
+*.sock
+*.lock
+.lock
+*.log
+
+# Secrets
+.env*
+*.pem
+*.key
+*credentials*
+*token*
+
+# Backups, test copies and files the app writes
+*.bak
+*.orig
+*.rej
+*.old-*
+*.reset-*
+*-uji/
+demo-*/
+*-edited/
+gpui-kit.d.ts
+herdr.d.ts
+jsconfig.json
+node_modules/
+__pycache__/
+.DS_Store

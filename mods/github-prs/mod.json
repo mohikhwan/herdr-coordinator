@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Pull Requests",
+  "overlay": { "kind": "dialog", "width": 0.95, "height": 0.93 },
+  "palette": [
+    { "title": "GitHub Pull Requests", "command": "mod.open", "args": { "name": "github-prs" }, "group": "GitHub", "words": "pr review merge approve comment gh dashboard" }
+  ]
+}

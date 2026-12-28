@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Jira",
+  "overlay": { "kind": "dialog", "width": 0.95, "height": 0.93 },
+  "palette": [
+    { "title": "Jira", "command": "mod.open", "args": { "name": "jira" }, "group": "Jira", "words": "task issue board sprint assigned worker atlassian dashboard" }
+  ]
+}

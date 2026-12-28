@@ -1,0 +1,115 @@
+--- a/layouts/herdr-powertools.json
++++ b/layouts/herdr-powertools.json
+@@ -218,2 +218,28 @@
+           "spotify-status": {
++            "hidden": true
++          }
++        }
++      }
++    },
++    "google_ai_quota": {
++      "kind": "switch",
++      "label": "Google AI Quota",
++      "description": "Compact Google AI (/quota) mini view in the bottom status row.",
++      "default": true,
++      "set": {
++        "off": {
++          "google-ai-quota-status": {
++            "hidden": true
++          }
++        }
++      }
++    },
++    "claude_usage": {
++      "kind": "switch",
++      "label": "Claude Usage",
++      "description": "Compact Claude usage pill in the bottom status row.",
++      "default": true,
++      "set": {
++        "off": {
++          "claude-usage-status": {
+             "hidden": true
+@@ -260,15 +286,2 @@
+         {
+-          "id": "usage-side",
+-          "type": "block",
+-          "size": {
+-            "px": 62
+-          },
+-          "content": {
+-            "mod": "agent-usage",
+-            "props": {
+-              "role": "side"
+-            }
+-          }
+-        },
+-        {
+           "id": "sidebar-lists",
+@@ -282,2 +295,16 @@
+           "children": [
++            {
++              "id": "workers",
++              "type": "block",
++              "size": {
++                "weight": 2
++              },
++              "min": 120,
++              "content": {
++                "mod": "workers",
++                "props": {
++                  "role": "side"
++                }
++              }
++            },
+             {
+@@ -288,3 +315,3 @@
+               },
+-              "min": 90,
++              "min": 32,
+               "content": {
+@@ -296,2 +323,3 @@
+               "type": "block",
++              "hidden": true,
+               "size": {
+@@ -439,2 +467,12 @@
+                           }
++                        },
++                        {
++                          "id": "worker",
++                          "type": "block",
++                          "content": {
++                            "mod": "workers",
++                            "props": {
++                              "role": "panel"
++                            }
++                          }
+                         }
+@@ -483,2 +521,28 @@
+             {
++              "id": "google-ai-quota-status",
++              "type": "block",
++              "content": {
++                "mod": "google-ai-quota",
++                "props": {
++                  "statusBlock": "google-ai-quota-status"
++                }
++              },
++              "size": {
++                "px": 192
++              }
++            },
++            {
++              "id": "claude-usage-status",
++              "type": "block",
++              "content": {
++                "mod": "claude-usage",
++                "props": {
++                  "statusBlock": "claude-usage-status"
++                }
++              },
++              "size": {
++                "px": 150
++              }
++            },
++            {
+               "id": "spotify-status",

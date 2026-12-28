@@ -1,0 +1,49 @@
+--- a/mods/spaces-sidebar/main.js
++++ b/mods/spaces-sidebar/main.js
+@@ -10,3 +10,4 @@
+ // The real space order follows the sidebar, so space.next and space.select:N do too.
+-// Keys can run `spaces-sidebar.new-folder`, `spaces-sidebar.fold-all` and `spaces-sidebar.unfold-all`.
++// Keys can run `spaces-sidebar.new-folder`, `spaces-sidebar.fold-all`, `spaces-sidebar.unfold-all` and
++// `spaces-sidebar.toggle` (folds the whole list to its heading).
+ // A space's menu also opens its local project (the repo's top folder, else where it is) in a desktop app.
+@@ -56,2 +57,14 @@
+ 
++// Folding the whole list leaves its heading: the block shrinks to it and the list above takes the
++// room. Read off the layout, so dragging the edge up opens it too.
++const HEAD_PX = 32;
++const spacesBlock = (n = layout()) => n?.id === "spaces" ? n : (n?.children ?? []).reduce((hit, c) => hit ?? spacesBlock(c), null);
++const shut = () => (spacesBlock()?.size?.px ?? Infinity) <= HEAD_PX + 8;
++const toggleShut = () => {
++  if (shut()) return run("layout.resize", { id: "spaces", weight: Number(localStorage.getItem("spaces.weight")) || 1 });
++  const { weight } = spacesBlock()?.size ?? {};
++  if (weight) localStorage.setItem("spaces.weight", String(weight));
++  run("layout.resize", { id: "spaces", px: HEAD_PX });
++};
++
+ // A repo's name from its git folder: the folder holding .git, a bare repo's own
+@@ -530,2 +543,3 @@
+     if (name === "new-folder") naming({ title: "New folder", on: here() });
++    else if (name === "toggle") toggleShut();
+     else if (name === "fold-all" || name === "unfold-all") this.change((m) => model.folders(m).forEach((f) => model.setFolded(m, f.id, name === "fold-all")));
+@@ -1326,2 +1340,3 @@
+     const collapsed = narrow();
++    const closed = shut();
+     const sp = spaces();
+@@ -1342,6 +1357,10 @@
+         .when(collapsed, el => el.justify_center())
+-        .when(!collapsed, el => el.child(div().flex_1().child("Spaces"))
++        .when(!collapsed, el => el.child(h_flex().id("spaces-fold").flex_1().h_full().gap(5).items_center().cursor_pointer()
++            .hover(s => s.text_color(t.foreground)).tooltip(closed ? "Show spaces" : "Collapse spaces").on_click(toggleShut)
++            .child(svg(`mods/workspace-chrome/chevron-${closed ? "right" : "down"}.svg`).size(11).flex_none())
++            .child("Spaces")
++            .when(closed, h => h.child(div().text_size(10.5).child(String(sp.length)))))
+           .child(this.button(t, "folder-new", "folder-plus", "New folder", () => naming({ title: "New folder", on: here() }))))
+         .child(this.button(t, "space-new", "plus", "New space", () => run("space.new"))))
+-      .child(v_flex().id("spaces-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(4).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
++      .when(!closed, el => el.child(v_flex().id("spaces-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(4).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
+         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
+@@ -1352,3 +1371,3 @@
+         .on_mouse_up("left", (_e, cx) => { this.drag = null; this.over = null; cx.notify(); })
+-        .children([...list, this.tail(t)]));
++        .children([...list, this.tail(t)])));
+   }

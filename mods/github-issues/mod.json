@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "GitHub Issues",
+  "overlay": { "kind": "dialog", "width": 0.95, "height": 0.93 },
+  "palette": [
+    { "title": "GitHub Issues", "command": "mod.open", "args": { "name": "github-issues" }, "group": "GitHub", "words": "issue assigned created worker gh dashboard" }
+  ]
+}

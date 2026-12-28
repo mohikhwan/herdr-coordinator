@@ -1,0 +1,109 @@
+--- a/mods/tabs-names/main.js
++++ b/mods/tabs-names/main.js
+@@ -5,4 +5,4 @@
+ import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
+-// names: appHome, readTextFile, focused, nextCommand and notify serve the Editor button and the key commands.
+-import { appHome, readTextFile, focused, nextCommand, notify, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
++// names: appHome, readTextFile, focused, nextCommand and notify serve the key commands.
++import { appHome, watchFolder, readTextFile, focused, nextCommand, notify, spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+@@ -59,5 +59,6 @@
+ // and with only its icon, so the squeeze makes room for Power Tools' extra buttons.
+-const TOOL_WIDTH = { editor: 71, files: 64, search: 78, git: 54, changes: 86 };
++const TOOL_WIDTH = { inbox: 92, kanban: 82, jira: 60, issues: 72, prs: 54, changes: 86, files: 64, search: 78, worker: 80 };
+ const TOOL_ICON_WIDTH = 32;
+-const EDITOR_GAP = 4;
++// names: the space between two toolbar buttons.
++const TOOL_GAP = 6;
+ // names: how far (px at zoom 1) the pointer moves with a tab held before it is a drag, so a plain
+@@ -91,3 +92,14 @@
+       this.hasEditor = await readTextFile(`${appHome()}/mods/file-editor/mod.json`).then(text => text != null, () => false);
+-      if (this.hasEditor) cx.notify();
++      // Issues opens the `github-issues` mod's dashboard over the window.
++      this.hasIssues = await readTextFile(`${appHome()}/mods/github-issues/mod.json`).then(text => text != null, () => false);
++      // Jira opens the `jira` mod's.
++      this.hasJira = await readTextFile(`${appHome()}/mods/jira/mod.json`).then(text => text != null, () => false);
++      // PR opens the `github-prs` mod's.
++      this.hasPRs = await readTextFile(`${appHome()}/mods/github-prs/mod.json`).then(text => text != null, () => false);
++      // Inbox opens the `inbox` mod; its button counts the open items (see watchInbox()).
++      this.hasInbox = await readTextFile(`${appHome()}/mods/inbox/mod.json`).then(text => text != null, () => false);
++      // Kanban opens the `workers` mod's board.
++      this.hasWorkers = await readTextFile(`${appHome()}/mods/workers/mod.json`).then(text => text != null, () => false);
++      if (this.hasInbox) this.watchInbox(cx);
++      if (this.hasEditor || this.hasIssues || this.hasJira || this.hasPRs || this.hasInbox || this.hasWorkers) cx.notify();
+       for (;;) {
+@@ -96,2 +108,13 @@
+         else if (this.hasEditor && (command === "toggle-editor" || command === "open-editor")) this.editorAction(focused()?.tab, command);
++      }
++    });
++  }
++
++  // inbox/open holds the number of open items; mods/inbox/inbox.py writes it with every change.
++  watchInbox(cx) {
++    cx.spawn(async cx => {
++      for (;;) {
++        const count = Number(await readTextFile(`${appHome()}/inbox/open`).catch(() => null)) || 0;
++        if (count !== this.inbox) { this.inbox = count; cx.notify(); }
++        try { await watchFolder(`${appHome()}/inbox`); } catch { await cx.sleep(10000); }
+       }
+@@ -385,13 +408,16 @@
+     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+-    // names: the Power Tools panel has a Search child and Git in the Changes slot,
+-    // and Editor (with File Editor installed and a tab selected) toggles a pane left of Files.
+-    const search = findNode(body, "search")?.content?.mod === "project-search";
+-    const git = findNode(body, "changes")?.content?.mod === "git-panel";
+-    const editor = Boolean(this.hasEditor && selected);
+-    const editorOpen = editor && allPanes.some(p => p.tab === selected && p.mod === "file-editor");
++    // names: the Power Tools panel has a Search child its Git Panel in the Changes slot,
++    // and a Worker child. The file editor has no button: files open it, and so does its key.
++    const search = findNode(body, "search")?.content?.mod === "project-search";
++    const worker = findNode(body, "worker")?.content?.mod === "workers";
+     const tools = [
+-      editor && "editor",
++      this.hasInbox && "inbox",
++      this.hasWorkers && "kanban",
++      this.hasJira && "jira",
++      this.hasIssues && "issues",
++      this.hasPRs && "prs",
++      enabled.includes("changes") && "changes",
+       enabled.includes("files") && "files",
+       search && "search",
+-      enabled.includes("changes") && (git ? "git" : "changes"),
++      worker && "worker",
+     ].filter(Boolean);
+@@ -408,5 +434,5 @@
+     // names: the widths are Power Tools' buttons (see TOOL_WIDTH), not only Files and Changes.
+-    const gap = editor ? EDITOR_GAP : 0;
+-    const panelWidths = tools.reduce((sum, tool) => sum + TOOL_WIDTH[tool], gap);
+-    const iconWidths = tools.length * TOOL_ICON_WIDTH + gap;
++    const gaps = Math.max(0, tools.length - 1) * TOOL_GAP;
++    const panelWidths = tools.reduce((sum, tool) => sum + TOOL_WIDTH[tool], gaps);
++    const iconWidths = tools.length * TOOL_ICON_WIDTH + gaps;
+     const panelLabels = tabRoom >= 110 + panelWidths;
+@@ -506,4 +532,4 @@
+       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
+-    this.syncPanel(space, panel, body, enabled, cx);
+-    // names: Editor toggles a pane, while Files, Search and Git switch the side panel through togglePanel().
++    this.syncPanel(space, panel, body, worker ? [...enabled, "worker"] : enabled, cx);
++    // names: Changes, Files, Search and Worker switch the side panel through togglePanel().
+     const toolButton = (id, label, icon, on, click, tip) => h_flex().id(id).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+@@ -567,9 +593,14 @@
+       .child(div().flex_1())
+-      .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+-        // names: Editor, then Files, Search and Git (Changes when the slot holds Herdr's own panel).
+-        .when(panelIcons && editor, el => el.child(toolButton("toggle-editor", "Editor", "mods/workspace-chrome/square-pen.svg", editorOpen,
+-          () => this.editorAction(selected, "toggle-editor"), editorOpen ? "Close this tab’s file editor" : "Open this tab’s file editor").mr(EDITOR_GAP)))
++      .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center().gap(TOOL_GAP)
++        // names: the dashboards that open over the window, then the side panel's children.
++        .when(panelIcons && this.hasInbox, el => el.child(toolButton("open-inbox", "Inbox", "mods/inbox/inbox.svg", false, () => run("mod.open", { name: "inbox" }), this.inbox ? `Inbox: ${this.inbox} menunggu` : "Inbox")
++          .when(this.inbox > 0, el => el.child(div().min_w(16).h(16).px(4).rounded(8).flex().items_center().justify_center().bg(t.accent).text_color(t.accent_foreground).text_size(10.5).child(this.inbox > 99 ? "99+" : String(this.inbox))))))
++        .when(panelIcons && this.hasWorkers, el => el.child(toolButton("open-kanban", "Kanban", "mods/workers/kanban.svg", false, () => run("mod.open", { name: "workers" }))))
++        .when(panelIcons && this.hasJira, el => el.child(toolButton("open-jira", "Jira", "mods/jira/jira.svg", false, () => run("mod.open", { name: "jira" }))))
++        .when(panelIcons && this.hasIssues, el => el.child(toolButton("open-issues", "Issues", "mods/github-issues/issue.svg", false, () => run("mod.open", { name: "github-issues" }))))
++        .when(panelIcons && this.hasPRs, el => el.child(toolButton("open-prs", "PR", "mods/github-prs/pr.svg", false, () => run("mod.open", { name: "github-prs" }))))
++        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
+         .when(panelIcons && search, el => el.child(panelButton("search", "Search", "mods/workspace-chrome/search.svg")))
+-        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", git ? "Git" : "Changes", "mods/changes/changes.svg")))
++        .when(panelIcons && worker, el => el.child(panelButton("worker", "Worker", "mods/workers/worker.svg")))
+         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()

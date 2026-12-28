@@ -1,0 +1,35 @@
+// Workers: who works on what, in which phase, and what waits for the person. One mod, four views,
+// chosen by props().role: "side" (the sidebar), "panel" (the side panel's Worker tab), "new" (the
+// form for a new worker), and without one the Kanban board, which `mod.open workers` shows.
+//
+// workers.py is the only writer of workers/workers.json: the coordinator and the workers call it
+// from their terminals, the views here from their buttons. COORDINATOR.md is what the coordinator
+// is told; a copy in workers/COORDINATOR.md replaces it.
+import { View, div } from "gpui-kit";
+import { props, theme, window, checking } from "herdr";
+import { follow } from "./data.js";
+import { side, announce } from "./side.js";
+import { board } from "./board.js";
+import * as form from "./compose.js";
+import * as worker from "./panel.js";
+import * as overview from "./overview.js";
+
+export default class Workers extends View {
+  init(_props, cx) {
+    this.role = props()?.role ?? "board";
+    if (this.role === "panel") worker.setup(this, cx);
+    if (checking()) return;
+    if (this.role === "new") form.setup(this, cx);
+    if (this.role === "panel") overview.setup(this, cx);
+    cx.spawn((cx) => follow(this, cx, this.role === "side" ? () => announce(this) : null));
+    cx.timer.every(30000, (cx) => { if (window()?.visible !== false) cx.notify(); });
+  }
+
+  render(cx) {
+    const t = theme();
+    if (this.role === "side") return side(this, t, cx);
+    if (this.role === "panel") return worker.panel(this, t, cx);
+    if (this.role === "new") return form.compose(this, t);
+    return board(this, t);
+  }
+}
