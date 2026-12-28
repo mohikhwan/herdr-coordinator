@@ -117,6 +117,10 @@ python3 shared-ui/sync.py          # copy
 python3 shared-ui/sync.py --check  # only check
 ```
 
+## License
+
+[MIT](LICENSE), except for the files in [`patches/`](patches), which remain under the Apache License 2.0.
+
 ## Credits
 
 The three patches change files from [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools) (Copyright 2026 Stefano Ginella, Apache License 2.0), some of which derive from Herdr. Its license and NOTICE are in [`patches/`](patches) and apply to those patches.
