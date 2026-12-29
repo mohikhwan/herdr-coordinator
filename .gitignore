@@ -3,6 +3,9 @@
 /inbox/
 /workers/
 /jira/
+/sentry/
+/slack/
+.state/
 shared.json
 shared.json.corrupt-*
 view.json
@@ -33,6 +36,7 @@ update-notes*
 *.old-*
 *.reset-*
 *-uji/
+uji-*/
 demo-*/
 *-edited/
 gpui-kit.d.ts

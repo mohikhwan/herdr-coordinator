@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Sentry",
+  "overlay": { "kind": "dialog", "width": 0.95, "height": 0.93 },
+  "palette": [
+    { "title": "Sentry", "command": "mod.open", "args": { "name": "sentry" }, "group": "Sentry", "words": "error issue crash exception stack trace unresolved assigned worker dashboard" }
+  ]
+}

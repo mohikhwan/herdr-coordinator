@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Slack",
+  "overlay": { "kind": "dialog", "width": 0.95, "height": 0.93 },
+  "palette": [
+    { "title": "Slack", "command": "mod.open", "args": { "name": "slack" }, "group": "Slack", "words": "dm direct message thread mention reply unread pesan balas dashboard" }
+  ]
+}
