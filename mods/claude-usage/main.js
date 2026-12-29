@@ -5,6 +5,7 @@
 import { View } from "gpui-kit";
 import { checking, closeOverlay, exec, home, props, run, setShared, shared, theme, window as appWindow } from "herdr";
 import { overviewDialog, statusBar } from "./views.js";
+import { tr } from "./i18n.js";
 
 const MOD = "claude-usage";
 const DATA_KEY = "claude-usage.data";
@@ -28,7 +29,7 @@ async function readToken() {
     const r = await exec("cat", [`${home()}/.claude/.credentials.json`], { timeout: 4000 });
     if (r.code === 0) return JSON.parse(r.stdout).claudeAiOauth;
   } catch {}
-  throw new Error("No Claude Code login found. Run `claude` and sign in.");
+  throw new Error(tr("Tidak ada login Claude Code. Jalankan `claude`, lalu masuk."));
 }
 
 const cap = (x) => (x ? String(x).replace(/^claude_/, "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : null);
@@ -42,7 +43,7 @@ async function ask(cx, path, oauth, ms) {
     });
     return { status: r.status, text: await r.text() };
   })();
-  const late = cx.sleep(ms).then(() => { throw new Error("Usage request timed out."); });
+  const late = cx.sleep(ms).then(() => { throw new Error(tr("Permintaan pemakaian melewati batas waktu.")); });
   return Promise.race([answer, late]);
 }
 
@@ -63,11 +64,11 @@ async function fetchProfile(cx, oauth) {
 
 async function fetchUsage(cx) {
   const oauth = await readToken();
-  if (!oauth?.accessToken) throw new Error("Claude login has no access token.");
+  if (!oauth?.accessToken) throw new Error(tr("Login Claude tidak punya access token."));
   const profilePromise = fetchProfile(cx, oauth);
   const { status, text } = await ask(cx, "usage", oauth, 15_000);
-  if (status === 401) throw new Error("Claude token expired. Run `claude` once to refresh it.");
-  if (status !== 200) throw new Error(`Usage request failed (${status || "no response"}).`);
+  if (status === 401) throw new Error(tr("Token Claude kedaluwarsa. Jalankan `claude` sekali untuk memperbaruinya."));
+  if (status !== 200) throw new Error(tr("Permintaan pemakaian gagal ({0}).", status || tr("tidak ada jawaban")));
   const j = JSON.parse(text);
   const buckets = [];
   for (const [key, title, sub] of ROWS) {

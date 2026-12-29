@@ -4,6 +4,7 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
 import { COLORS, bucketsOf, buildTooltip, formatAgo, formatClock, formatCountdown, formatResetClock, healthLabel, levelColor, summarize, windowShort, windowTitle } from "./quota.js";
+import { tr, retell } from "./i18n.js";
 
 const MONO = () => settings()?.font_family || "Geist Mono";
 const SPINNER = "mods/workspace-chrome/spinner.svg";
@@ -59,7 +60,7 @@ export function statusBar(v, t) {
     .rounded(5)
     .cursor_pointer()
     .role("button")
-    .accessibility_label("Open Claude usage overview")
+    .accessibility_label(tr("Buka ringkasan pemakaian Claude"))
     .tooltip(buildTooltip(snap, now))
     .hover((s) => s.bg(t.hover))
     .on_mouse_down("right", (_e, cx) => {
@@ -165,10 +166,10 @@ function summaryStrip(summary, count, t, mono, now) {
   const statusText = healthLabel(lowestPct);
   const resetCountdown = summary.next
     ? formatCountdown(summary.next.resetTimeMs, now)
-    : "Full";
+    : tr("Penuh");
   const resetSub = summary.next
     ? `${windowShort(summary.next)} · ${formatResetClock(summary.next.resetTimeMs, now)}`
-    : "No active usage";
+    : tr("Tidak ada pemakaian aktif");
 
   const cell = (label, value, sub, dotColor = null, valueColor = t.foreground) =>
     v_flex()
@@ -206,7 +207,7 @@ function summaryStrip(summary, count, t, mono, now) {
       cell(
         "Status",
         statusText,
-        `${count} usage limits`,
+        tr("{0} batas pemakaian", count),
         lowestColor,
         lowestColor,
       ),
@@ -214,7 +215,7 @@ function summaryStrip(summary, count, t, mono, now) {
     .child(div().w(1).h_full().bg(t.border))
     .child(
       cell(
-        "Lowest Remaining",
+        tr("Sisa terendah"),
         `${lowestPct}%`,
         `${windowTitle(summary.lowest)} · ${windowShort(summary.lowest)}`,
         null,
@@ -222,7 +223,7 @@ function summaryStrip(summary, count, t, mono, now) {
       ),
     )
     .child(div().w(1).h_full().bg(t.border))
-    .child(cell("Next Refresh", resetCountdown, resetSub));
+    .child(cell(tr("Reset berikutnya"), resetCountdown, resetSub));
 }
 
 function bucketRow(bucket, t, mono, now) {
@@ -230,10 +231,10 @@ function bucketRow(bucket, t, mono, now) {
   const countdown = formatCountdown(bucket.resetTimeMs, now);
   const resetClock = formatResetClock(bucket.resetTimeMs, now);
   const resetLine = countdown
-    ? `Resets in ${countdown}${resetClock ? ` · ${resetClock}` : ""}`
+    ? tr("Reset {0} lagi{1}", countdown, resetClock ? ` · ${resetClock}` : "")
     : bucket.remainingPct >= 100
-      ? "Full capacity · no active window"
-      : "Reset time unavailable";
+      ? tr("Kapasitas penuh · tidak ada jendela aktif")
+      : tr("Waktu reset tidak diketahui");
 
   const row = v_flex()
     .w_full()
@@ -273,14 +274,14 @@ function bucketRow(bucket, t, mono, now) {
                 .text_size(13)
                 .font_semibold()
                 .text_color(color)
-                .child(`${bucket.remainingPct}% left`),
+                .child(tr("sisa {0}%", bucket.remainingPct)),
             )
             .child(
               div()
                 .font_family(mono)
                 .text_size(11)
                 .text_color(t.dim)
-                .child(`(${bucket.usedPct}% used)`),
+                .child(tr("({0}% terpakai)", bucket.usedPct)),
             ),
         ),
     )
@@ -339,10 +340,10 @@ function limitsCard(buckets, t, mono, now) {
             .items_center()
             .gap(8)
             .child(image("icons/claude.svg").size(15).flex_none())
-            .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child("Claude Models")),
+            .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(tr("Model Claude"))),
         )
         .when(buckets.every((b) => b.remainingPct >= 100), (el) =>
-          el.child(div().px(7).py(2).rounded(4).bg(t.raised).text_size(10.5).font_medium().text_color(COLORS.ok).child("100% Full")),
+          el.child(div().px(7).py(2).rounded(4).bg(t.raised).text_size(10.5).font_medium().text_color(COLORS.ok).child(tr("100% penuh"))),
         ),
     )
     .child(div().w_full().h(1).bg(t.border))
@@ -369,7 +370,7 @@ function profileCard(profile, t, mono) {
     .child(
       v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(name))
-        .child(div().truncate().text_size(11).text_color(t.dim).child(under || "Claude account")),
+        .child(div().truncate().text_size(11).text_color(t.dim).child(under || tr("Akun Claude"))),
     )
     .when(Boolean(profile.seat || profile.plan), (el) => el.child(chip(profile.seat || profile.plan)));
 }
@@ -383,10 +384,10 @@ export function overviewDialog(v, t) {
   const loading = v.refreshing;
 
   const updatedLabel = loading
-    ? "Refreshing…"
+    ? tr("Memperbarui…")
     : snap?.at
-      ? `Updated ${formatAgo(snap.at, now)}`
-      : "Not loaded yet";
+      ? tr("Diperbarui {0}", formatAgo(snap.at, now))
+      : tr("Belum dimuat");
 
   const root = v_flex()
     .id("claude-usage-dialog")
@@ -422,12 +423,12 @@ export function overviewDialog(v, t) {
     .child(div().flex_1())
     .child(div().text_size(11).text_color(t.muted).child(updatedLabel))
     .child(
-      iconButton(t, "usage-refresh-btn", "Refresh usage (R)", REFRESH_ICON, (cx) => v.refresh(cx, true), {
+      iconButton(t, "usage-refresh-btn", tr("Perbarui pemakaian (R)"), REFRESH_ICON, (cx) => v.refresh(cx, true), {
         spinning: loading,
         disabled: loading,
       }),
     )
-    .child(iconButton(t, "usage-close-btn", "Close (Esc)", CLOSE_ICON, () => v.close()));
+    .child(iconButton(t, "usage-close-btn", tr("Tutup (Esc)"), CLOSE_ICON, () => v.close()));
 
   // Scrollable content body
   const body = v_flex()
@@ -456,10 +457,10 @@ export function overviewDialog(v, t) {
             .flex_1()
             .min_w(0)
             .gap(2)
-            .child(div().text_size(12).font_semibold().text_color(t.blocked).child("Unable to refresh usage"))
-            .child(div().text_size(11.5).text_color(t.muted).child(snap.error)),
+            .child(div().text_size(12).font_semibold().text_color(t.blocked).child(tr("Pemakaian tidak bisa diperbarui")))
+            .child(div().text_size(11.5).text_color(t.muted).child(retell(snap.error))),
         )
-        .child(textButton(t, "usage-retry-btn", "Retry", (cx) => v.refresh(cx, true), { disabled: loading })),
+        .child(textButton(t, "usage-retry-btn", tr("Coba lagi"), (cx) => v.refresh(cx, true), { disabled: loading })),
     );
   }
 
@@ -478,7 +479,7 @@ export function overviewDialog(v, t) {
         .justify_center()
         .gap(10)
         .child(svg(SPINNER).size(20).text_color(t.accent).spin(900))
-        .child(div().text_size(13).text_color(t.muted).child("Fetching Claude usage…")),
+        .child(div().text_size(13).text_color(t.muted).child(tr("Mengambil pemakaian Claude…"))),
     );
   } else if (!snap?.error) {
     body.child(
@@ -488,8 +489,8 @@ export function overviewDialog(v, t) {
         .items_center()
         .justify_center()
         .gap(10)
-        .child(div().text_size(13).text_color(t.muted).child("No usage data loaded yet."))
-        .child(textButton(t, "usage-load-btn", "Load Usage", (cx) => v.refresh(cx, true), { primary: true })),
+        .child(div().text_size(13).text_color(t.muted).child(tr("Belum ada data pemakaian.")))
+        .child(textButton(t, "usage-load-btn", tr("Muat pemakaian"), (cx) => v.refresh(cx, true), { primary: true })),
     );
   }
 
@@ -514,11 +515,11 @@ export function overviewDialog(v, t) {
         .items_center()
         .gap(8)
         .child(
-          textButton(t, "usage-footer-refresh", loading ? "Refreshing…" : "Refresh (R)", (cx) => v.refresh(cx, true), {
+          textButton(t, "usage-footer-refresh", loading ? tr("Memperbarui…") : tr("Perbarui (R)"), (cx) => v.refresh(cx, true), {
             disabled: loading,
           }),
         )
-        .child(textButton(t, "usage-footer-close", "Close", () => v.close())),
+        .child(textButton(t, "usage-footer-close", tr("Tutup"), () => v.close())),
     );
 
   return root.child(header).child(body).child(footer);

@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Language",
+  "palette": [
+    { "title": "Bahasa / Language: Indonesia ⇄ English", "command": "language.toggle", "group": "Settings", "words": "bahasa language indonesia english id en translate" }
+  ]
+}

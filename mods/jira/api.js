@@ -1,6 +1,7 @@
 // What the dashboard asks of jira.py, which reads Jira and keeps the token in the Keychain.
 import { exec, appHome } from "herdr";
 import { connect as open } from "net";
+import { tr } from "./i18n.js";
 
 const HELPER = `${appHome()}/mods/jira/jira.py`;
 
@@ -14,10 +15,10 @@ const checked = (answer) => { if (answer?.error) throw new Refused(answer.error,
 async function ask(...args) {
   let r;
   try { r = await exec("/usr/bin/python3", [HELPER, ...args.map(String)], { timeout: 120000 }); }
-  catch (e) { throw new Refused(`Pembaca Jira tidak bisa dijalankan: ${e?.message ?? e}`, "other"); }
+  catch (e) { throw new Refused(tr("Pembaca Jira tidak bisa dijalankan: {0}", e?.message ?? e), "other"); }
   let answer;
   try { answer = JSON.parse(r.stdout); }
-  catch { throw new Refused(r.stderr.trim().split("\n").pop() || "Pembaca Jira tidak menjawab", "other"); }
+  catch { throw new Refused(r.stderr.trim().split("\n").pop() || tr("Pembaca Jira tidak menjawab"), "other"); }
   return checked(answer);
 }
 
@@ -42,12 +43,12 @@ export async function connect(site, email, token) {
     // The answer is ASCII: jira.py escapes everything else.
     for (let part; (part = await socket.read()) !== null;) text += String.fromCharCode(...part);
   } finally { socket.close(); }
-  if (!text) throw new Refused("Pembaca Jira berhenti sebelum menjawab. Coba lagi.", "other");
+  if (!text) throw new Refused(tr("Pembaca Jira berhenti sebelum menjawab. Coba lagi."), "other");
   return checked(JSON.parse(text));
 }
 
 export const browse = async (url) => {
-  if (!/^https:\/\/[a-z0-9-]+\.atlassian\.(net|com)\//.test(url)) throw new Error("Alamat Jira tidak dikenal");
+  if (!/^https:\/\/[a-z0-9-]+\.atlassian\.(net|com)\//.test(url)) throw new Error(tr("Alamat Jira tidak dikenal"));
   const r = await exec("/usr/bin/open", [url]);
-  if (r.code !== 0) throw new Error(r.stderr.trim() || "Browser tidak bisa dibuka");
+  if (r.code !== 0) throw new Error(r.stderr.trim() || tr("Browser tidak bisa dibuka"));
 };

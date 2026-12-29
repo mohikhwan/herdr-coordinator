@@ -1,6 +1,8 @@
 // Pure parsing, formatting, and layout helpers for Google AI / Antigravity quota (`agy usage --json`).
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+import { tr, mark, retell } from "./i18n.js";
+
+const MONTHS = [mark("Jan"), mark("Feb"), mark("Mar"), mark("Apr"), mark("Mei"), mark("Jun"), mark("Jul"), mark("Agu"), mark("Sep"), mark("Okt"), mark("Nov"), mark("Des")];
 
 export const COLORS = {
   ok: "#3fae6a",
@@ -44,10 +46,10 @@ export function windowShort(bucket) {
 
 export function windowTitle(bucket) {
   const w = windowShort(bucket);
-  if (w === "5h") return "5-Hour Window";
-  if (w === "7d") return "Weekly Limit";
-  if (w === "24h") return "Daily Limit";
-  return bucket?.name || "Quota Limit";
+  if (w === "5h") return tr("Jendela 5 jam");
+  if (w === "7d") return tr("Batas mingguan");
+  if (w === "24h") return tr("Batas harian");
+  return bucket?.name || tr("Batas kuota");
 }
 
 export function quotaLevel(pct) {
@@ -67,10 +69,10 @@ export function levelColor(pct, t) {
 
 export function healthLabel(pct) {
   const level = quotaLevel(pct);
-  if (level === "low") return "Running low";
-  if (level === "warn") return "Moderate";
-  if (level === "ok") return "Healthy";
-  return "Unknown";
+  if (level === "low") return tr("Hampir habis");
+  if (level === "warn") return tr("Sedang");
+  if (level === "ok") return tr("Aman");
+  return tr("Tidak diketahui");
 }
 
 function normalizeBucket(raw) {
@@ -131,13 +133,13 @@ function parseTsvFallback(text) {
 
 export function parseUsageOutput(stdout) {
   const trimmed = String(stdout ?? "").trim();
-  if (!trimmed) throw new Error("Empty response from agy usage.");
+  if (!trimmed) throw new Error(tr("agy usage tidak memberi jawaban."));
   // Strip any leading non-JSON lines if CLI emitted warnings before JSON.
   const firstBrace = trimmed.indexOf("{");
   const jsonText = firstBrace >= 0 ? trimmed.slice(firstBrace) : trimmed;
   const payload = JSON.parse(jsonText);
   if (payload?.status && payload.status !== "SUCCESS") {
-    throw new Error(payload?.error || payload?.response || `agy usage returned ${payload.status}`);
+    throw new Error(payload?.error || payload?.response || tr("agy usage menjawab {0}", payload.status));
   }
   const data = payload?.command?.data;
   let groups = [];
@@ -158,7 +160,7 @@ export function parseUsageOutput(stdout) {
   }
 
   if (!groups.length) {
-    throw new Error("No quota groups found in agy usage output.");
+    throw new Error(tr("Tidak ada grup kuota dalam jawaban agy usage."));
   }
 
   return {
@@ -170,15 +172,15 @@ export function parseUsageOutput(stdout) {
 export function formatCountdown(resetTimeMs, now = Date.now()) {
   if (!Number.isFinite(resetTimeMs)) return null;
   const diff = resetTimeMs - now;
-  if (diff <= 0) return "Refreshing soon";
+  if (diff <= 0) return tr("Segera diperbarui");
   const totalMins = Math.floor(diff / 60_000);
   if (totalMins < 1) return "<1m";
   const days = Math.floor(totalMins / (60 * 24));
   const hours = Math.floor((totalMins % (60 * 24)) / 60);
   const mins = totalMins % 60;
-  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
-  return `${mins}m`;
+  if (days > 0) return hours > 0 ? tr("{0} hari {1} jam", days, hours) : tr("{0} hari", days);
+  if (hours > 0) return mins > 0 ? tr("{0} jam {1} mnt", hours, mins) : tr("{0} jam", hours);
+  return tr("{0} mnt", mins);
 }
 
 export function formatResetClock(resetTimeMs, now = Date.now()) {
@@ -191,14 +193,14 @@ export function formatResetClock(resetTimeMs, now = Date.now()) {
     d.getFullYear() === cur.getFullYear() &&
     d.getMonth() === cur.getMonth() &&
     d.getDate() === cur.getDate();
-  if (sameDay) return `Today ${hh}:${mm}`;
+  if (sameDay) return tr("Hari ini {0}:{1}", hh, mm);
   const tomorrow = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1);
   const isTomorrow =
     d.getFullYear() === tomorrow.getFullYear() &&
     d.getMonth() === tomorrow.getMonth() &&
     d.getDate() === tomorrow.getDate();
-  if (isTomorrow) return `Tomorrow ${hh}:${mm}`;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hh}:${mm}`;
+  if (isTomorrow) return tr("Besok {0}:{1}", hh, mm);
+  return tr("{1} {0}, {2}:{3}", tr(MONTHS[d.getMonth()]), d.getDate(), hh, mm);
 }
 
 export function formatClock(ms) {
@@ -210,15 +212,15 @@ export function formatClock(ms) {
 }
 
 export function formatAgo(at, now = Date.now()) {
-  if (!Number.isFinite(at)) return "never";
+  if (!Number.isFinite(at)) return tr("belum pernah");
   const sec = Math.max(0, Math.floor((now - at) / 1000));
-  if (sec < 30) return "just now";
-  if (sec < 60) return `${sec}s ago`;
+  if (sec < 30) return tr("baru saja");
+  if (sec < 60) return tr("{0} dtk lalu", sec);
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ago`;
+  if (min < 60) return tr("{0} mnt lalu", min);
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.floor(hr / 24)}d ago`;
+  if (hr < 24) return tr("{0} jam lalu", hr);
+  return tr("{0} hari lalu", Math.floor(hr / 24));
 }
 
 // Picks the primary group (Gemini Models first, else first group) and summarizes overall status.
@@ -266,8 +268,8 @@ export function statusWidth(snapshot, loading) {
 
 export function buildTooltip(snapshot, now = Date.now()) {
   if (!snapshot?.data?.groups?.length) {
-    if (snapshot?.error) return `Google AI Quota — ${snapshot.error}\nClick for details · Right-click to refresh`;
-    return "Google AI Quota (/quota)\nClick for overview · Right-click to refresh";
+    if (snapshot?.error) return tr("Google AI Quota — {0}\nKlik untuk detail · Klik kanan untuk memperbarui", retell(snapshot.error));
+    return tr("Google AI Quota (/quota)\nKlik untuk ringkasan · Klik kanan untuk memperbarui");
   }
   const lines = ["Google AI Quota (/quota)"];
   for (const group of snapshot.data.groups) {
@@ -275,11 +277,11 @@ export function buildTooltip(snapshot, now = Date.now()) {
     lines.push(group.name);
     for (const b of group.buckets) {
       const cd = formatCountdown(b.resetTimeMs, now);
-      const resetNote = cd ? ` · resets in ${cd}` : "";
-      lines.push(`  ${windowTitle(b)}: ${b.remainingPct}% left${resetNote}`);
+      const resetNote = cd ? tr(" · reset {0} lagi", cd) : "";
+      lines.push(tr("  {0}: sisa {1}%{2}", windowTitle(b), b.remainingPct, resetNote));
     }
   }
   lines.push("");
-  lines.push(`Updated ${formatAgo(snapshot.at, now)} · Click for overview · Right-click to refresh`);
+  lines.push(tr("Diperbarui {0} · Klik untuk ringkasan · Klik kanan untuk memperbarui", formatAgo(snapshot.at, now)));
   return lines.join("\n");
 }

@@ -13,6 +13,8 @@ import { spaces, panes, agents, focused, theme, hc, run, notify, window, knownAg
 import * as gh from "./gh.js";
 import * as ui from "./modal.js";
 import * as inbox from "./inbox-item.js";
+import { tr, mark, called } from "./i18n.js";
+import { crewed } from "./crew.js";
 
 const MOD = "github-issues";
 const CHROME = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -26,9 +28,9 @@ const AUTO = [[5, "5m"], [10, "10m"], [15, "15m"], [30, "30m"], [0, "off"]];
 // Kept in shared state: { auto, folders: {repo: folder}, sent: {issue: {to, at}} }.
 const STORE = "github-issues.kept";
 const PRESETS = [
-  ["Kerjakan", "Kerjakan issue ini sampai kriterianya terpenuhi. Jalankan pengecekan yang relevan, lalu ringkas apa yang berubah. Jangan commit atau push."],
-  ["Buat rencana", "Analisis issue ini terhadap kode yang ada, lalu usulkan rencana implementasinya. Jangan ubah file apa pun dulu."],
-  ["Cek status", "Periksa apakah issue ini sudah selesai di kode sekarang. Jangan ubah file apa pun; laporkan temuanmu beserta referensi filenya."],
+  [mark("Kerjakan"), "Kerjakan issue ini sampai kriterianya terpenuhi. Jalankan pengecekan yang relevan, lalu ringkas apa yang berubah. Jangan commit atau push."],
+  [mark("Buat rencana"), "Analisis issue ini terhadap kode yang ada, lalu usulkan rencana implementasinya. Jangan ubah file apa pun dulu."],
+  [mark("Cek status"), "Periksa apakah issue ini sudah selesai di kode sekarang. Jangan ubah file apa pun; laporkan temuanmu beserta referensi filenya."],
 ];
 
 // Outlives the overlay, so opening it again shows the last answer at once.
@@ -44,11 +46,11 @@ const clock = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${t
 const date = (ms) => { const d = new Date(ms); return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${clock(ms)}`; };
 function span(ms) {
   const m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
-  return m < 1 ? "baru saja" : m < 60 ? `${m} mnt` : m < 1440 ? `${Math.floor(m / 60)} jam` : `${Math.floor(m / 1440)} hari`;
+  return m < 1 ? tr("baru saja") : m < 60 ? tr("{0} mnt", m) : m < 1440 ? tr("{0} jam", Math.floor(m / 60)) : tr("{0} hari", Math.floor(m / 1440));
 }
-const ago = (ms) => { const s = span(ms); return s === "baru saja" ? s : `${s} lalu`; };
+const ago = (ms) => { const s = span(ms); return s === tr("baru saja") ? s : tr("{0} lalu", s); };
 const stale = (r) => r.open && Date.now() - r.updated > STALE_DAYS * DAY;
-const relation = (r) => [r.assigned && "di-assign ke saya", r.mine && "buatan saya", r.mentioned && "menyebut saya"].filter(Boolean).join(" · ");
+const relation = (r) => [r.assigned && tr("di-assign ke saya"), r.mine && tr("buatan saya"), r.mentioned && tr("menyebut saya")].filter(Boolean).join(" · ");
 
 export default class GitHubIssues extends View {
   init(_props, cx) {
@@ -63,9 +65,9 @@ export default class GitHubIssues extends View {
     this.error = "";
     this.problem = "";
     this.older = null; // the issue whose older comments are shown
-    this.search = InputState.new({ placeholder: "Cari judul, repo#nomor, label, orang…  ( / )" });
+    this.search = InputState.new({ placeholder: tr("Cari judul, repo#nomor, label, orang…  ( / )") });
     this.search.on("change", (_e, cx) => { this.limit = PAGE; cx.notify(); });
-    this.text = TextareaState.new({ placeholder: "Tulis perintah untuk worker soal issue ini…  (⌘↩ kirim)", rows: 2 });
+    this.text = TextareaState.new({ placeholder: tr("Tulis perintah untuk buruh soal issue ini…  (⌘↩ kirim)"), rows: 2 });
     this.text.set_auto_grow(2, 8);
     this.text.on("change", (_e, cx) => { if (cache.key) cache.drafts.set(cache.key, this.text.value()); this.problem = ""; cx.notify(); });
     // Enter is a new line; Cmd+Enter (Ctrl+Enter elsewhere) sends.
@@ -148,12 +150,12 @@ export default class GitHubIssues extends View {
     const here = this.here(), owners = new Map();
     for (const r of rows) owners.set(r.owner, (owners.get(r.owner) ?? 0) + 1);
     return [
-      ["all", "Semua", () => true],
-      ["assigned", "Di-assign ke saya", (r) => r.assigned],
-      ["mine", "Buatan saya", (r) => r.mine],
-      ["mentioned", "Menyebut saya", (r) => r.mentioned],
-      here && ["here", "Project ini", (r) => r.repo.toLowerCase() === here],
-      cache.state === "open" && ["stale", `Basi ${STALE_DAYS}+ hari`, stale],
+      ["all", tr("Semua"), () => true],
+      ["assigned", tr("Di-assign ke saya"), (r) => r.assigned],
+      ["mine", tr("Buatan saya"), (r) => r.mine],
+      ["mentioned", tr("Menyebut saya"), (r) => r.mentioned],
+      here && ["here", tr("Project ini"), (r) => r.repo.toLowerCase() === here],
+      cache.state === "open" && ["stale", tr("Basi {0}+ hari", STALE_DAYS), stale],
       ...(owners.size > 1 ? [...owners].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([o]) => [`owner:${o}`, o, (r) => r.owner === o]) : []),
     ].filter(Boolean).map(([id, label, test]) => ({ id, label, test, count: rows.filter(test).length }));
   }
@@ -223,10 +225,10 @@ export default class GitHubIssues extends View {
     const running = agents().map((a) => {
       const cwd = all.find((p) => p.pane === a.pane)?.cwd ?? "";
       return { id: a.address, program: a.program, status: a.status, near: local.has(a.space) && roots.some((f) => under(cwd, f)),
-        name: a.pane_name || oneLine(a.title).replace(/^[^\p{L}\p{N}]+/u, "") || a.program.name, hint: a.space_name };
+        name: a.pane_name || oneLine(a.title).replace(/^[^\p{L}\p{N}]+/u, "") || a.program.name, hint: called(a.space_name) };
     });
-    const fresh = roots[0] ? (this.known ?? []).map((k) => ({ id: `new:${k.key}`, start: k, program: k, name: `${k.name} baru`, hint: tilde(roots[0]) })) : [];
-    return [...running.filter((w) => w.near), ...fresh, ...running.filter((w) => !w.near)];
+    const fresh = roots[0] ? (this.known ?? []).map((k) => ({ id: `new:${k.key}`, start: k, program: k, name: tr("{0} baru", k.name), hint: tilde(roots[0]) })) : [];
+    return crewed([...running.filter((w) => w.near), ...fresh, ...running.filter((w) => !w.near)]);
   }
 
   // Without a choice, a new worker: one already running may be in the middle of other work.
@@ -235,7 +237,7 @@ export default class GitHubIssues extends View {
   pick(row, cx) {
     cx.spawn(async (cx) => {
       try {
-        const folder = await pickFolder({ prompt: `Folder ${row.short}` });
+        const folder = await pickFolder({ prompt: tr("Folder {0}", row.short) });
         if (folder) { this.keep({ folders: { ...this.kept().folders, [row.repo]: folder } }); this.target = null; }
       } catch (e) { this.problem = say(e); }
       cx.notify();
@@ -258,9 +260,9 @@ Perintah itu hanya membaca. Kalau gagal, berhenti dan laporkan; jangan mencari k
     const row = this.issue();
     if (!row || this.sending) return;
     const to = this.chosen(this.workers(row)), words = this.text.value().trim();
-    if (!words) { this.problem = "Tulis perintahnya dulu."; return; }
-    if (!to) { this.problem = "Pilih worker dulu."; return; }
-    if (to.status === "blocked") { this.problem = `${to.name} sedang menunggu jawaban Anda. Jawab dulu, atau pilih worker lain.`; return; }
+    if (!words) { this.problem = tr("Tulis perintahnya dulu."); return; }
+    if (!to) { this.problem = tr("Pilih buruh dulu."); return; }
+    if (to.status === "blocked") { this.problem = tr("{0} sedang menunggu jawaban Anda. Jawab dulu, atau pilih buruh lain.", called(to.name)); return; }
     const ref = `${row.short}#${row.number}`;
     const text = `${words}
 
@@ -281,19 +283,19 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
           const name = `#${row.number} ${oneLine(row.title)}`.slice(0, 48);
           if (space) run("tab.new", { ...what, space: space.id, name });
           else run("space.new", { ...what, tab: name, machine: "" });
-          notify({ title: `${to.start.name} mulai di ${ref}`, body: space ? `Tab baru di space ${space.name}` : "Di space baru", level: "success" });
+          notify({ title: tr("{0} mulai di {1}", to.start.name, ref), body: space ? tr("Tab baru di space {0}", space.name) : tr("Di space baru"), level: "success" });
         } else {
           const r = await hc(["send", to.id, "--", text]);
-          if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || "Pesan tidak terkirim");
-          notify({ title: `${ref} terkirim ke ${to.name}`, body: "Klik untuk membuka", level: "success", action: { name: "agent.focus", args: { terminal: to.id } } });
+          if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || tr("Pesan tidak terkirim"));
+          notify({ title: tr("{0} terkirim ke {1}", ref, called(to.name)), body: tr("Klik untuk membuka"), level: "success", action: { name: "agent.focus", args: { terminal: to.id } } });
         }
-        const sent = Object.entries({ ...this.kept().sent, [row.key]: { to: to.name, at: Date.now() } }).sort((a, b) => b[1].at - a[1].at).slice(0, 200);
+        const sent = Object.entries({ ...this.kept().sent, [row.key]: { to: to.start?.name ?? to.name, at: Date.now() } }).sort((a, b) => b[1].at - a[1].at).slice(0, 200);
         this.keep({ sent: Object.fromEntries(sent) });
         cache.drafts.delete(row.key);
         if (cache.key === row.key) this.text.set_value("");
       } catch (e) {
         this.problem = say(e);
-        notify({ title: `${ref} tidak terkirim`, body: this.problem, level: "error" });
+        notify({ title: tr("{0} tidak terkirim", ref), body: this.problem, level: "error" });
       }
       this.sending = false;
       cx.notify();
@@ -324,7 +326,7 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
 
   // --- drawing ---
 
-  group(r) { return cache.filter && cache.filter !== "all" ? null : r.assigned ? "Di-assign ke saya" : r.mine ? "Buatan saya" : "Lainnya"; }
+  group(r) { return cache.filter && cache.filter !== "all" ? null : r.assigned ? tr("Di-assign ke saya") : r.mine ? tr("Buatan saya") : tr("Lainnya"); }
 
   // The place of a row among the list's children, group headings included.
   child(list, at) {
@@ -338,12 +340,12 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
   head(t, rows, filters) {
     const had = cache.lists[cache.state], n = (id) => filters.find((f) => f.id === id)?.count ?? 0, busy = this.loading === cache.state;
     const stat = (id, label, color = t.foreground) => ui.stat(t, `gi-stat-${id}`, label, had ? String(n(id)) : "–", (cache.filter ?? "all") === id, (cx) => this.narrow({ filter: id }, cx), color);
-    const word = cache.state === "open" ? "terbuka" : "tertutup";
+    const word = cache.state === "open" ? tr("terbuka") : tr("tertutup");
     return ui.header(t, { title: "Issues", error: Boolean(this.error),
-      sub: had && `${n("assigned") ? `${n("assigned")} di-assign ke Anda` : "Tidak ada yang di-assign ke Anda"} · ${n("mine")} buatan Anda`,
-      line: this.error || (had ? `Diperbarui ${clock(had.at)} (${ago(had.at)}) · ${rows.length}${had.more ? "+" : ""} issue ${word} · ${new Set(rows.map((r) => r.repo)).size} project` : "Mengambil issue dari GitHub…"),
-      stats: [stat("assigned", "Di-assign"), stat("mine", "Buatan saya"), ...(cache.state === "open" ? [stat("stale", `Basi ${STALE_DAYS}+`, t.working)] : []), stat("all", "Semua")],
-      side: [ui.corner([ui.icon(t, "gi-refresh", ICON("refresh"), "Ambil ulang (R)", (cx) => this.load(cx), busy), ui.icon(t, "gi-close", CHROME("x"), "Tutup (Esc)", () => this.close_())],
+      sub: had && tr("{0} · {1} buatan Anda", n("assigned") ? tr("{0} di-assign ke Anda", n("assigned")) : tr("Tidak ada yang di-assign ke Anda"), n("mine")),
+      line: this.error || (had ? tr("Diperbarui {0} ({1}) · {2}{3} issue {4} · {5} project", clock(had.at), ago(had.at), rows.length, had.more ? "+" : "", word, new Set(rows.map((r) => r.repo)).size) : tr("Mengambil issue dari GitHub…")),
+      stats: [stat("assigned", tr("Di-assign")), stat("mine", tr("Buatan saya")), ...(cache.state === "open" ? [stat("stale", tr("Basi {0}+", STALE_DAYS), t.working)] : []), stat("all", tr("Semua"))],
+      side: [ui.corner([ui.icon(t, "gi-refresh", ICON("refresh"), tr("Ambil ulang (R)"), (cx) => this.load(cx), busy), ui.icon(t, "gi-close", CHROME("x"), tr("Tutup (Esc)"), () => this.close_())],
         [ui.auto(t, "gi-auto", AUTO, this.auto(), (m) => this.keep({ auto: m }))])] });
   }
 
@@ -353,7 +355,7 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
     const list = [[null, rows.length], ...[...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))];
     return ui.menu(t, "gi-projects", Math.min(290, list.length * 28 + 10))
       .children(list.map(([repo, n]) => ui.line(t, `gi-pr-${repo ?? ""}`, repo === cache.repo, (cx) => this.narrow({ repo }, cx))
-        .child(div().flex_1().min_w(0).truncate().child(repo ?? "Semua project")).child(div().flex_none().text_color(t.dim).child(String(n)))));
+        .child(div().flex_1().min_w(0).truncate().child(repo ?? tr("Semua project"))).child(div().flex_none().text_color(t.dim).child(String(n)))));
   }
 
   row(t, r) {
@@ -362,9 +364,9 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
       .child(svg(r.open ? ICON("issue") : CHROME("circle-check")).size(15).mt(2).flex_none().text_color(!r.open ? t.ansi5 : old ? t.dim : t.ansi2))
       .child(v_flex().flex_1().min_w(0).gap(4)
         .child(ui.name(t, r.title, old && !on))
-        .child(ui.under(t, [`${r.short}#${r.number}`, relation(r) || `oleh ${r.author}`].join(" · ")))
-        .when(r.labels.length > 0 || old, (el) => el.child(ui.wrap(this.labels(t, r.labels.slice(0, 4))).when(old, (el) => el.child(ui.flag(t, "basi", t.working))))))
-      .child(ui.aside(t).child(ago(r.updated)).when(r.comments > 0, (el) => el.child(`${r.comments} komentar`)).when(r.prCount > 0, (el) => el.child(div().text_color(t.ansi5).child(`${r.prCount} PR`))));
+        .child(ui.under(t, [`${r.short}#${r.number}`, relation(r) || tr("oleh {0}", r.author)].join(" · ")))
+        .when(r.labels.length > 0 || old, (el) => el.child(ui.wrap(this.labels(t, r.labels.slice(0, 4))).when(old, (el) => el.child(ui.flag(t, tr("basi"), t.working))))))
+      .child(ui.aside(t).child(ago(r.updated)).when(r.comments > 0, (el) => el.child(tr("{0} komentar", r.comments))).when(r.prCount > 0, (el) => el.child(div().text_color(t.ansi5).child(`${r.prCount} PR`))));
   }
 
   left(t, rows, filters) {
@@ -380,16 +382,16 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
         .child(ui.wrap(filters.map((f) => ui.chip(t, `gi-f-${f.id}`, f.label, (cache.filter ?? "all") === f.id, (cx) => this.narrow({ filter: f.id }, cx), { count: f.count }))))
         .child(ui.search(t, this.search, this.field === "search"))
         .child(h_flex().gap(5).items_center()
-          .child(ui.select(t, "gi-project", cache.repo ?? "Semua project", Boolean(cache.repo), () => { this.projects = !this.projects; }, { before: [svg(ICON("folder")).size(12).flex_none()] }).flex_1())
-          .child(ui.chip(t, "gi-open", "Terbuka", cache.state === "open", (cx) => this.narrow({ state: "open" }, cx)))
-          .child(ui.chip(t, "gi-closed", "Tertutup", cache.state === "closed", (cx) => this.narrow({ state: "closed", ...(cache.filter === "stale" ? { filter: null } : {}) }, cx), { tip: "Yang terakhir ditutup, maksimal 100 per pencarian" })))
+          .child(ui.select(t, "gi-project", cache.repo ?? tr("Semua project"), Boolean(cache.repo), () => { this.projects = !this.projects; }, { before: [svg(ICON("folder")).size(12).flex_none()] }).flex_1())
+          .child(ui.chip(t, "gi-open", tr("Terbuka"), cache.state === "open", (cx) => this.narrow({ state: "open" }, cx)))
+          .child(ui.chip(t, "gi-closed", tr("Tertutup"), cache.state === "closed", (cx) => this.narrow({ state: "closed", ...(cache.filter === "stale" ? { filter: null } : {}) }, cx), { tip: tr("Yang terakhir ditutup, maksimal 100 per pencarian") })))
         .when(this.projects, (el) => el.child(this.projectList(t, rows))))
       .child(ui.list("gi-list", this.scroll)
-        .when(!had && !this.error, (el) => el.child(ui.loading(t, "Mengambil issue…")))
-        .when(!had && Boolean(this.error) && !this.loading, (el) => el.child(ui.failed(t, this.error, ui.button(t, "gi-again", "Coba lagi", (cx) => this.load(cx)))))
+        .when(!had && !this.error, (el) => el.child(ui.loading(t, tr("Mengambil issue…"))))
+        .when(!had && Boolean(this.error) && !this.loading, (el) => el.child(ui.failed(t, this.error, ui.button(t, "gi-again", tr("Coba lagi"), (cx) => this.load(cx)))))
         .children(kids)
-        .when(Boolean(had) && !list.length, (el) => el.child(ui.none(t, "Tidak ada issue yang cocok.")))
-        .when(list.length > this.limit, (el) => el.child(h_flex().flex_none().child(ui.chip(t, "gi-more", `Tampilkan lagi (${list.length - this.limit})`, false, () => { this.limit += PAGE; })))));
+        .when(Boolean(had) && !list.length, (el) => el.child(ui.none(t, tr("Tidak ada issue yang cocok."))))
+        .when(list.length > this.limit, (el) => el.child(h_flex().flex_none().child(ui.chip(t, "gi-more", tr("Tampilkan lagi ({0})", list.length - this.limit), false, () => { this.limit += PAGE; })))));
   }
 
   detail(t, r) {
@@ -397,28 +399,28 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
     const old = Date.now() - r.created > STALE_DAYS * DAY;
     return ui.detail(`gi-d-${r.key}`)
       .child(v_flex().flex_none().gap(6)
-        .child(h_flex().gap(8).items_center().text_size(12).child(div().text_color(r.open ? t.ansi2 : t.ansi5).child(r.open ? "Terbuka" : r.skipped ? "Tidak dikerjakan" : "Selesai"))
+        .child(h_flex().gap(8).items_center().text_size(12).child(div().text_color(r.open ? t.ansi2 : t.ansi5).child(r.open ? tr("Terbuka") : r.skipped ? tr("Tidak dikerjakan") : tr("Selesai")))
           .child(div().text_color(t.accent).child(r.key)).when(Boolean(relation(r)), (el) => el.child(div().text_color(t.muted).child(relation(r)))))
         .child(ui.title(r.title))
-        .child(div().text_size(11.5).text_color(t.dim).child(`oleh ${r.author} · dibuat ${date(r.created)} · update ${ago(r.updated)}`))
+        .child(div().text_size(11.5).text_color(t.dim).child(tr("oleh {0} · dibuat {1} · update {2}", r.author, date(r.created), ago(r.updated))))
         .when(r.labels.length > 0, (el) => el.child(ui.wrap(this.labels(t, r.labels)).pt(2)))
         .child(inbox.button(this, t, "gi-inbox", this.todo(r), () => this.close_())))
       .child(h_flex().flex_none().gap(8)
-        .child(ui.card(t, "Umur", span(r.created), `update ${ago(r.updated)}`, r.open && old ? t.working : t.foreground))
-        .child(ui.card(t, "Assignee", String(r.assignees.length), r.assignees.join(", ") || "belum ada"))
-        .child(ui.card(t, "Milestone", r.milestone ?? "–", r.milestone ? "" : "tanpa milestone"))
-        .child(ui.card(t, "Komentar · PR", `${r.comments} · ${r.prCount}`, r.prCount ? r.prs.map((p) => `#${p.number}`).join(", ") : "belum ada PR")))
-      .child(ui.section(t, "Link", ui.link(t, "gi-web", `${r.key} di GitHub`, r.url, ICON("open"),
-          (cx) => cx.spawn(async () => { try { await gh.browse(r.url); } catch (e) { notify({ title: "Tidak bisa membuka GitHub", body: say(e), level: "error" }); } })),
-        ...r.prs.map((p) => h_flex().flex_none().px(12).gap(8).text_size(12).child(div().flex_none().text_color({ OPEN: t.ansi2, MERGED: t.ansi5 }[p.state] ?? t.dim).child(`PR #${p.number} · ${{ OPEN: "terbuka", MERGED: "merged" }[p.state] ?? "ditutup"}`))
+        .child(ui.card(t, tr("Umur"), span(r.created), tr("update {0}", ago(r.updated)), r.open && old ? t.working : t.foreground))
+        .child(ui.card(t, "Assignee", String(r.assignees.length), r.assignees.join(", ") || tr("belum ada")))
+        .child(ui.card(t, "Milestone", r.milestone ?? "–", r.milestone ? "" : tr("tanpa milestone")))
+        .child(ui.card(t, tr("Komentar · PR"), `${r.comments} · ${r.prCount}`, r.prCount ? r.prs.map((p) => `#${p.number}`).join(", ") : tr("belum ada PR"))))
+      .child(ui.section(t, "Link", ui.link(t, "gi-web", tr("{0} di GitHub", r.key), r.url, ICON("open"),
+          (cx) => cx.spawn(async () => { try { await gh.browse(r.url); } catch (e) { notify({ title: tr("Tidak bisa membuka GitHub"), body: say(e), level: "error" }); } })),
+        ...r.prs.map((p) => h_flex().flex_none().px(12).gap(8).text_size(12).child(div().flex_none().text_color({ OPEN: t.ansi2, MERGED: t.ansi5 }[p.state] ?? t.dim).child(`PR #${p.number} · ${{ OPEN: tr("terbuka"), MERGED: "merged" }[p.state] ?? tr("ditutup")}`))
           .child(div().min_w(0).truncate().text_color(t.muted).child(p.title)))))
-      .child(ui.section(t, "Isi", d.loading ? ui.loading(t, "Mengambil isi…")
+      .child(ui.section(t, tr("Isi"), d.loading ? ui.loading(t, tr("Mengambil isi…"))
         : d.error ? ui.wrong(t, d.error)
         : markdown(d.body) ? div().w_full().text_size(13).child(TextView.markdown(`gi-body-${r.key}`, markdown(d.body)).selectable(true))
-        : ui.none(t, "Tanpa deskripsi.")))
-      .when(!d.loading && !d.error, (el) => el.child(ui.section(t, `Komentar  ${comments.length}`,
-        ...(comments.length ? [] : [ui.none(t, "Belum ada komentar.")]),
-        ...(from ? [h_flex().child(ui.chip(t, "gi-older", `Tampilkan ${from} komentar lama`, false, () => { this.older = r.key; }))] : []),
+        : ui.none(t, tr("Tanpa deskripsi."))))
+      .when(!d.loading && !d.error, (el) => el.child(ui.section(t, tr("Komentar  {0}", comments.length),
+        ...(comments.length ? [] : [ui.none(t, tr("Belum ada komentar."))]),
+        ...(from ? [h_flex().child(ui.chip(t, "gi-older", tr("Tampilkan {0} komentar lama", from), false, () => { this.older = r.key; }))] : []),
         ...comments.slice(from).map((c) => ui.comment(t)
           .child(div().text_size(11.5).text_color(t.dim).child(`${c.author?.login || "ghost"} · ${ago(Date.parse(c.createdAt))}`))
           .child(div().w_full().text_size(13).child(TextView.markdown(`gi-c-${c.id}`, markdown(c.body)).selectable(true)))))));
@@ -429,16 +431,16 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
     const ready = Boolean(to && this.text.value().trim() && !this.sending);
     const pick = (action) => (cx) => { action(cx); this.targeting = false; this.problem = ""; };
     return ui.composer(t)
-      .child(h_flex().gap(5).items_center().children(ui.toward(t, `Kirim ke worker · ${r.short}#${r.number}`, sent ? `terakhir ke ${sent.to}, ${ago(sent.at)}` : "belum pernah dikirim"))
-        .children(PRESETS.map(([name, text]) => ui.chip(t, `gi-p-${name}`, name, false, () => { this.text.set_value(text); cache.drafts.set(r.key, text); this.problem = ""; this.text.focus(); }, { tip: text }))))
+      .child(h_flex().gap(5).items_center().children(ui.toward(t, tr("Kirim ke buruh · {0}#{1}", r.short, r.number), sent ? tr("terakhir ke {0}, {1}", called(sent.to), ago(sent.at)) : tr("belum pernah dikirim")))
+        .children(PRESETS.map(([name, text]) => ui.chip(t, `gi-p-${name}`, tr(name), false, () => { this.text.set_value(text); cache.drafts.set(r.key, text); this.problem = ""; this.text.focus(); }, { tip: text }))))
       .when(this.targeting, (el) => el.child(ui.menu(t, "gi-workers", Math.min(234, (list.length + 1) * 28 + 10))
         .children(list.map((w) => ui.worker(t, `gi-w-${w.id}`, w, w.id === to?.id, pick(() => { this.target = w.id; }))))
-        .child(ui.line(t, "gi-folder", false, pick((cx) => this.pick(r, cx))).text_color(t.muted).child(svg(ICON("folder")).size(14).flex_none()).child(roots.length ? "Pakai folder lain untuk worker baru…" : "Pilih folder project ini untuk worker baru…"))))
+        .child(ui.line(t, "gi-folder", false, pick((cx) => this.pick(r, cx))).text_color(t.muted).child(svg(ICON("folder")).size(14).flex_none()).child(roots.length ? tr("Pakai folder lain untuk buruh baru…") : tr("Pilih folder project ini untuk buruh baru…")))))
       .child(ui.area(t, this.text, this.field === "text"))
       .child(h_flex().gap(8).items_center()
-        .child(ui.target(t, "gi-target", to, this.known && cache.clones ? "Pilih worker" : "Mencari agent…", () => { this.targeting = !this.targeting; }))
-        .child(ui.says(t, this.problem, to?.start ? `di ${to.hint}` : to ? `di space ${to.hint}` : cache.clones && !roots.length ? "Folder project ini belum ditemukan di komputer; pilih lewat daftar worker." : ""))
-        .child(ui.button(t, "gi-send", this.sending ? "Mengirim…" : "Kirim", (cx) => this.send(cx), { look: "main", ready, says: true, tip: "Kirim (⌘↩)" })));
+        .child(ui.target(t, "gi-target", to, this.known && cache.clones ? tr("Pilih buruh") : tr("Mencari agent…"), () => { this.targeting = !this.targeting; }))
+        .child(ui.says(t, this.problem, to?.start ? tr("di {0}", to.hint) : to ? tr("di space {0}", to.hint) : cache.clones && !roots.length ? tr("Folder project ini belum ditemukan di komputer; pilih lewat daftar buruh.") : ""))
+        .child(ui.button(t, "gi-send", this.sending ? tr("Mengirim…") : tr("Kirim"), (cx) => this.send(cx), { look: "main", ready, says: true, tip: tr("Kirim (⌘↩)") })));
   }
 
   render() {
@@ -450,6 +452,6 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
         .child(this.left(t, rows, filters))
         .child(v_flex().flex_1().min_w(0).h_full().min_h(0)
           .when(Boolean(r), (el) => el.child(this.detail(t, r)).child(this.composer(t, r)))
-          .when(!r, (el) => el.child(ui.blank(ui.none(t, this.loading || this.error ? "" : "Pilih issue di kiri."))))));
+          .when(!r, (el) => el.child(ui.blank(ui.none(t, this.loading || this.error ? "" : tr("Pilih issue di kiri.")))))));
   }
 }

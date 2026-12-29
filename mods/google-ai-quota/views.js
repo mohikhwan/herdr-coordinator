@@ -14,6 +14,7 @@ import {
   windowShort,
   windowTitle,
 } from "./quota.js";
+import { tr, retell } from "./i18n.js";
 
 const MONO = () => settings()?.font_family || "Geist Mono";
 const SPINNER = "mods/workspace-chrome/spinner.svg";
@@ -69,7 +70,7 @@ export function statusBar(v, t) {
     .rounded(5)
     .cursor_pointer()
     .role("button")
-    .accessibility_label("Open Google AI Quota overview")
+    .accessibility_label(tr("Buka ringkasan kuota Google AI"))
     .tooltip(buildTooltip(snap, now))
     .hover((s) => s.bg(t.hover))
     .on_mouse_down("right", (_e, cx) => {
@@ -175,10 +176,10 @@ function summaryStrip(summary, t, mono, now) {
   const statusText = healthLabel(lowestPct);
   const resetCountdown = summary.soonestReset
     ? formatCountdown(summary.soonestReset.bucket.resetTimeMs, now)
-    : "Full";
+    : tr("Penuh");
   const resetSub = summary.soonestReset
     ? `${windowShort(summary.soonestReset.bucket)} · ${formatResetClock(summary.soonestReset.bucket.resetTimeMs, now)}`
-    : "No active usage";
+    : tr("Tidak ada pemakaian aktif");
 
   const cell = (label, value, sub, dotColor = null, valueColor = t.foreground) =>
     v_flex()
@@ -216,7 +217,7 @@ function summaryStrip(summary, t, mono, now) {
       cell(
         "Status",
         statusText,
-        `${summary.allBuckets.length} quota buckets`,
+        tr("{0} batas kuota", summary.allBuckets.length),
         lowestColor,
         lowestColor,
       ),
@@ -224,7 +225,7 @@ function summaryStrip(summary, t, mono, now) {
     .child(div().w(1).h_full().bg(t.border))
     .child(
       cell(
-        "Lowest Remaining",
+        tr("Sisa terendah"),
         `${lowestPct}%`,
         `${summary.lowest.group.replace(/\s+models$/i, "")} · ${windowShort(summary.lowest.bucket)}`,
         null,
@@ -232,7 +233,7 @@ function summaryStrip(summary, t, mono, now) {
       ),
     )
     .child(div().w(1).h_full().bg(t.border))
-    .child(cell("Next Refresh", resetCountdown, resetSub));
+    .child(cell(tr("Reset berikutnya"), resetCountdown, resetSub));
 }
 
 function bucketRow(bucket, t, mono, now) {
@@ -240,10 +241,10 @@ function bucketRow(bucket, t, mono, now) {
   const countdown = formatCountdown(bucket.resetTimeMs, now);
   const resetClock = formatResetClock(bucket.resetTimeMs, now);
   const resetLine = countdown
-    ? `Resets in ${countdown}${resetClock ? ` · ${resetClock}` : ""}`
+    ? tr("Reset {0} lagi{1}", countdown, resetClock ? ` · ${resetClock}` : "")
     : bucket.remainingPct >= 100
-      ? "Full capacity · no active window"
-      : "Reset time unavailable";
+      ? tr("Kapasitas penuh · tidak ada jendela aktif")
+      : tr("Waktu reset tidak diketahui");
 
   const row = v_flex()
     .w_full()
@@ -283,14 +284,14 @@ function bucketRow(bucket, t, mono, now) {
                 .text_size(13)
                 .font_semibold()
                 .text_color(color)
-                .child(`${bucket.remainingPct}% left`),
+                .child(tr("sisa {0}%", bucket.remainingPct)),
             )
             .child(
               div()
                 .font_family(mono)
                 .text_size(11)
                 .text_color(t.dim)
-                .child(`(${bucket.usedPct}% used)`),
+                .child(tr("({0}% terpakai)", bucket.usedPct)),
             ),
         ),
     )
@@ -372,7 +373,7 @@ function groupCard(group, idx, t, mono, now) {
             .text_size(10.5)
             .font_medium()
             .text_color(COLORS.ok)
-            .child("100% Full"),
+            .child(tr("100% penuh")),
         ),
       ),
   );
@@ -433,10 +434,10 @@ function profileCard(profile, t, mono) {
     .child(
       v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(email))
-        .child(div().text_size(11).text_color(t.dim).child("Google account · Antigravity")),
+        .child(div().text_size(11).text_color(t.dim).child(tr("Akun Google · Antigravity"))),
     )
     .when(Boolean(profile.method), (el) =>
-      el.child(chip(profile.method === "consumer" ? "Personal" : String(profile.method))),
+      el.child(chip(profile.method === "consumer" ? tr("Pribadi") : String(profile.method))),
     );
 }
 
@@ -449,10 +450,10 @@ export function overviewDialog(v, t) {
   const loading = v.refreshing;
 
   const updatedLabel = loading
-    ? "Refreshing…"
+    ? tr("Memperbarui…")
     : snap?.at
-      ? `Updated ${formatAgo(snap.at, now)}`
-      : "Not loaded yet";
+      ? tr("Diperbarui {0}", formatAgo(snap.at, now))
+      : tr("Belum dimuat");
 
   const root = v_flex()
     .id("google-ai-quota-dialog")
@@ -488,12 +489,12 @@ export function overviewDialog(v, t) {
     .child(div().flex_1())
     .child(div().text_size(11).text_color(t.muted).child(updatedLabel))
     .child(
-      iconButton(t, "quota-refresh-btn", "Refresh quota (R)", REFRESH_ICON, (cx) => v.refresh(cx, true), {
+      iconButton(t, "quota-refresh-btn", tr("Perbarui kuota (R)"), REFRESH_ICON, (cx) => v.refresh(cx, true), {
         spinning: loading,
         disabled: loading,
       }),
     )
-    .child(iconButton(t, "quota-close-btn", "Close (Esc)", CLOSE_ICON, () => v.close()));
+    .child(iconButton(t, "quota-close-btn", tr("Tutup (Esc)"), CLOSE_ICON, () => v.close()));
 
   // Scrollable content body
   const body = v_flex()
@@ -522,10 +523,10 @@ export function overviewDialog(v, t) {
             .flex_1()
             .min_w(0)
             .gap(2)
-            .child(div().text_size(12).font_semibold().text_color(t.blocked).child("Unable to refresh quota"))
-            .child(div().text_size(11.5).text_color(t.muted).child(snap.error)),
+            .child(div().text_size(12).font_semibold().text_color(t.blocked).child(tr("Kuota tidak bisa diperbarui")))
+            .child(div().text_size(11.5).text_color(t.muted).child(retell(snap.error))),
         )
-        .child(textButton(t, "quota-retry-btn", "Retry", (cx) => v.refresh(cx, true), { disabled: loading })),
+        .child(textButton(t, "quota-retry-btn", tr("Coba lagi"), (cx) => v.refresh(cx, true), { disabled: loading })),
     );
   }
 
@@ -544,7 +545,7 @@ export function overviewDialog(v, t) {
           .gap(3)
           .rounded(7)
           .bg(t.chrome)
-          .child(div().text_size(11).font_semibold().text_color(t.muted).child("How quota works"))
+          .child(div().text_size(11).font_semibold().text_color(t.muted).child(tr("Cara kerja kuota")))
           .child(div().text_size(11).text_color(t.dim).child(data.description)),
       );
     }
@@ -557,7 +558,7 @@ export function overviewDialog(v, t) {
         .justify_center()
         .gap(10)
         .child(svg(SPINNER).size(20).text_color(t.accent).spin(900))
-        .child(div().text_size(13).text_color(t.muted).child("Fetching Google AI quota from agy…")),
+        .child(div().text_size(13).text_color(t.muted).child(tr("Mengambil kuota Google AI dari agy…"))),
     );
   } else if (!snap?.error) {
     body.child(
@@ -567,8 +568,8 @@ export function overviewDialog(v, t) {
         .items_center()
         .justify_center()
         .gap(10)
-        .child(div().text_size(13).text_color(t.muted).child("No quota data loaded yet."))
-        .child(textButton(t, "quota-load-btn", "Load Quota", (cx) => v.refresh(cx, true), { primary: true })),
+        .child(div().text_size(13).text_color(t.muted).child(tr("Belum ada data kuota.")))
+        .child(textButton(t, "quota-load-btn", tr("Muat kuota"), (cx) => v.refresh(cx, true), { primary: true })),
     );
   }
 
@@ -593,11 +594,11 @@ export function overviewDialog(v, t) {
         .items_center()
         .gap(8)
         .child(
-          textButton(t, "quota-footer-refresh", loading ? "Refreshing…" : "Refresh (R)", (cx) => v.refresh(cx, true), {
+          textButton(t, "quota-footer-refresh", loading ? tr("Memperbarui…") : tr("Perbarui (R)"), (cx) => v.refresh(cx, true), {
             disabled: loading,
           }),
         )
-        .child(textButton(t, "quota-footer-close", "Close", () => v.close())),
+        .child(textButton(t, "quota-footer-close", tr("Tutup"), () => v.close())),
     );
 
   return root.child(header).child(body).child(footer);

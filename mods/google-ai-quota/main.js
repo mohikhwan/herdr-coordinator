@@ -18,6 +18,7 @@ import {
 } from "herdr";
 import { parseUsageOutput, statusWidth } from "./quota.js";
 import { overviewDialog, statusBar } from "./views.js";
+import { tr } from "./i18n.js";
 
 const MOD = "google-ai-quota";
 const DATA_KEY = "google-ai-quota.data";
@@ -32,9 +33,9 @@ const REFRESH_LOCK_MS = 25_000;
 const EXEC_TIMEOUT_MS = 25_000;
 
 function errorText(err) {
-  const raw = String(err?.message ?? err ?? "Unknown error").trim();
+  const raw = String(err?.message ?? err ?? tr("Kesalahan tak dikenal")).trim();
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  return lines.at(-1) || "Failed to query agy usage.";
+  return lines.at(-1) || tr("Pemakaian agy tidak bisa dibaca.");
 }
 
 function isAntigravityWorking() {
@@ -57,7 +58,7 @@ async function runAgyUsage() {
       const r = await exec(bin, ["usage", "--json"], { timeout: EXEC_TIMEOUT_MS });
       if (r.code !== 0) {
         const msg = (r.stderr || r.stdout || "").trim();
-        throw new Error(msg || `agy exited with code ${r.code}`);
+        throw new Error(msg || tr("agy berhenti dengan kode {0}", r.code));
       }
       return parseUsageOutput(r.stdout);
     } catch (e) {
@@ -67,7 +68,7 @@ async function runAgyUsage() {
       if (!/not found|no such file|enoent|spawn/i.test(msg)) break;
     }
   }
-  throw lastErr ?? new Error("Could not run agy usage.");
+  throw lastErr ?? new Error(tr("agy usage tidak bisa dijalankan."));
 }
 
 async function readProfile() {

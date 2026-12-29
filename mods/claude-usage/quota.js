@@ -1,13 +1,15 @@
 // What the Claude views count with. The look and the rules (what is left, not what is used;
 // green, amber, red) are the google-ai-quota mod's.
 
+import { tr, mark, retell } from "./i18n.js";
+
 export const COLORS = { ok: "#3fae6a", warn: "#e3a23a", low: "#e5534b" };
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WINDOWS = { five_hour: ["5h", "5-Hour Window"], seven_day: ["7d", "Weekly Limit"], seven_day_sonnet: ["7d", "Weekly Sonnet"], seven_day_opus: ["7d", "Weekly Opus"] };
+const MONTHS = [mark("Jan"), mark("Feb"), mark("Mar"), mark("Apr"), mark("Mei"), mark("Jun"), mark("Jul"), mark("Agu"), mark("Sep"), mark("Okt"), mark("Nov"), mark("Des")];
+const WINDOWS = { five_hour: ["5h", mark("Jendela 5 jam")], seven_day: ["7d", mark("Batas mingguan")], seven_day_sonnet: ["7d", mark("Sonnet mingguan")], seven_day_opus: ["7d", mark("Opus mingguan")] };
 
 export const windowShort = (b) => WINDOWS[b.key]?.[0] ?? "quota";
-export const windowTitle = (b) => WINDOWS[b.key]?.[1] ?? b.title;
+export const windowTitle = (b) => (WINDOWS[b.key] ? tr(WINDOWS[b.key][1]) : b.title);
 
 // The snapshot's buckets (used, resetsAt: other mods read them too) as the views draw them.
 export function bucketsOf(data) {
@@ -41,24 +43,24 @@ export function levelColor(pct, t) {
 
 export function healthLabel(pct) {
   const level = quotaLevel(pct);
-  if (level === "low") return "Running low";
-  if (level === "warn") return "Moderate";
-  if (level === "ok") return "Healthy";
-  return "Unknown";
+  if (level === "low") return tr("Hampir habis");
+  if (level === "warn") return tr("Sedang");
+  if (level === "ok") return tr("Aman");
+  return tr("Tidak diketahui");
 }
 
 export function formatCountdown(resetTimeMs, now = Date.now()) {
   if (!Number.isFinite(resetTimeMs)) return null;
   const diff = resetTimeMs - now;
-  if (diff <= 0) return "Refreshing soon";
+  if (diff <= 0) return tr("Segera diperbarui");
   const totalMins = Math.floor(diff / 60_000);
   if (totalMins < 1) return "<1m";
   const days = Math.floor(totalMins / (60 * 24));
   const hours = Math.floor((totalMins % (60 * 24)) / 60);
   const mins = totalMins % 60;
-  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
-  return `${mins}m`;
+  if (days > 0) return hours > 0 ? tr("{0} hari {1} jam", days, hours) : tr("{0} hari", days);
+  if (hours > 0) return mins > 0 ? tr("{0} jam {1} mnt", hours, mins) : tr("{0} jam", hours);
+  return tr("{0} mnt", mins);
 }
 
 export function formatResetClock(resetTimeMs, now = Date.now()) {
@@ -71,14 +73,14 @@ export function formatResetClock(resetTimeMs, now = Date.now()) {
     d.getFullYear() === cur.getFullYear() &&
     d.getMonth() === cur.getMonth() &&
     d.getDate() === cur.getDate();
-  if (sameDay) return `Today ${hh}:${mm}`;
+  if (sameDay) return tr("Hari ini {0}:{1}", hh, mm);
   const tomorrow = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1);
   const isTomorrow =
     d.getFullYear() === tomorrow.getFullYear() &&
     d.getMonth() === tomorrow.getMonth() &&
     d.getDate() === tomorrow.getDate();
-  if (isTomorrow) return `Tomorrow ${hh}:${mm}`;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hh}:${mm}`;
+  if (isTomorrow) return tr("Besok {0}:{1}", hh, mm);
+  return tr("{1} {0}, {2}:{3}", tr(MONTHS[d.getMonth()]), d.getDate(), hh, mm);
 }
 
 export function formatClock(ms) {
@@ -90,21 +92,21 @@ export function formatClock(ms) {
 }
 
 export function formatAgo(at, now = Date.now()) {
-  if (!Number.isFinite(at)) return "never";
+  if (!Number.isFinite(at)) return tr("belum pernah");
   const sec = Math.max(0, Math.floor((now - at) / 1000));
-  if (sec < 30) return "just now";
-  if (sec < 60) return `${sec}s ago`;
+  if (sec < 30) return tr("baru saja");
+  if (sec < 60) return tr("{0} dtk lalu", sec);
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ago`;
+  if (min < 60) return tr("{0} mnt lalu", min);
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
-  return `${Math.floor(hr / 24)}d ago`;
+  if (hr < 24) return tr("{0} jam lalu", hr);
+  return tr("{0} hari lalu", Math.floor(hr / 24));
 }
 
 export function buildTooltip(snap, now = Date.now()) {
   const buckets = bucketsOf(snap?.data);
-  if (!buckets.length) return snap?.error ? `Claude Usage — ${snap.error}\nClick for details · Right-click to refresh` : "Claude Usage\nClick for overview · Right-click to refresh";
+  if (!buckets.length) return snap?.error ? tr("Claude Usage — {0}\nKlik untuk detail · Klik kanan untuk memperbarui", retell(snap.error)) : tr("Claude Usage\nKlik untuk ringkasan · Klik kanan untuk memperbarui");
   return ["Claude Usage", "",
-    ...buckets.map((b) => { const cd = formatCountdown(b.resetTimeMs, now); return `  ${windowTitle(b)}: ${b.remainingPct}% left${cd ? ` · resets in ${cd}` : ""}`; }),
-    "", `Updated ${formatAgo(snap.at, now)} · Click for overview · Right-click to refresh`].join("\n");
+    ...buckets.map((b) => { const cd = formatCountdown(b.resetTimeMs, now); return tr("  {0}: sisa {1}%{2}", windowTitle(b), b.remainingPct, cd ? tr(" · reset {0} lagi", cd) : ""); }),
+    "", tr("Diperbarui {0} · Klik untuk ringkasan · Klik kanan untuk memperbarui", formatAgo(snap.at, now))].join("\n");
 }

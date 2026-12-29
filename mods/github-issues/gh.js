@@ -1,12 +1,13 @@
 // What the dashboard asks of the GitHub CLI and git, on this computer, with the person's login.
 import { exec, home } from "herdr";
+import { tr } from "./i18n.js";
 
 async function gh(args, partial = false) {
   let r;
   try { r = await exec("gh", args, { timeout: 45000 }); }
-  catch (e) { throw new Error(`GitHub CLI (gh) tidak bisa dijalankan: ${e?.message ?? e}`); }
+  catch (e) { throw new Error(tr("GitHub CLI (gh) tidak bisa dijalankan: {0}", e?.message ?? e)); }
   // GraphQL answers with what it could read and exits 1 when one organization refuses.
-  if (r.code !== 0 && !(partial && r.stdout.includes('"data"'))) throw new Error(r.stderr.trim().split("\n")[0] || "gh gagal");
+  if (r.code !== 0 && !(partial && r.stdout.includes('"data"'))) throw new Error(r.stderr.trim().split("\n")[0] || tr("gh gagal"));
   return r.stdout;
 }
 
@@ -14,7 +15,7 @@ async function graphql(query, vars = {}) {
   const args = ["api", "graphql", "-f", `query=${query}`];
   for (const [k, v] of Object.entries(vars)) if (v != null) args.push("-f", `${k}=${v}`);
   const out = JSON.parse(await gh(args, true));
-  if (!out.data) throw new Error(out.errors?.[0]?.message ?? "GitHub tidak menjawab");
+  if (!out.data) throw new Error(out.errors?.[0]?.message ?? tr("GitHub tidak menjawab"));
   return out.data;
 }
 
@@ -28,7 +29,7 @@ async function search(q, pages) {
   let after = null;
   for (let i = 0; i < pages; i++) {
     const s = (await graphql(SEARCH, { q, after })).search;
-    if (!s) throw new Error("GitHub menolak pencarian");
+    if (!s) throw new Error(tr("GitHub menolak pencarian"));
     rows.push(...s.nodes.filter((n) => n?.number));
     if (!s.pageInfo.hasNextPage) return { rows, more: false };
     after = s.pageInfo.endCursor;

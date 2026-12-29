@@ -2,15 +2,16 @@
 // everything(), view(), diff() read. The rest change something on GitHub, and run only from a
 // button the person pressed.
 import { exec, home } from "herdr";
+import { tr, mark } from "./i18n.js";
 
 const GH = "gh";
 
 async function gh(args, partial = false) {
   let r;
   try { r = await exec(GH, args, { timeout: 60000 }); }
-  catch (e) { throw new Error(`GitHub CLI (gh) tidak bisa dijalankan: ${e?.message ?? e}`); }
+  catch (e) { throw new Error(tr("GitHub CLI (gh) tidak bisa dijalankan: {0}", e?.message ?? e)); }
   // GraphQL answers with what it could read and exits 1 when one organization refuses.
-  if (r.code !== 0 && !(partial && r.stdout.includes('"data"'))) throw new Error(r.stderr.trim().split("\n")[0] || "gh gagal");
+  if (r.code !== 0 && !(partial && r.stdout.includes('"data"'))) throw new Error(r.stderr.trim().split("\n")[0] || tr("gh gagal"));
   return r.stdout;
 }
 
@@ -18,7 +19,7 @@ async function graphql(query, vars = {}, partial = true) {
   const args = ["api", "graphql", "-f", `query=${query}`];
   for (const [k, v] of Object.entries(vars)) if (v != null) args.push(typeof v === "number" ? "-F" : "-f", `${k}=${v}`);
   const out = JSON.parse(await gh(args, partial));
-  if (!out.data) throw new Error(out.errors?.[0]?.message ?? "GitHub tidak menjawab");
+  if (!out.data) throw new Error(out.errors?.[0]?.message ?? tr("GitHub tidak menjawab"));
   return out.data;
 }
 
@@ -32,7 +33,7 @@ async function search(q, pages) {
   let after = null;
   for (let i = 0; i < pages; i++) {
     const s = (await graphql(SEARCH, { q, after })).search;
-    if (!s) throw new Error("GitHub menolak pencarian");
+    if (!s) throw new Error(tr("GitHub menolak pencarian"));
     rows.push(...s.nodes.filter((n) => n?.number));
     if (!s.pageInfo.hasNextPage) return { rows, more: false };
     after = s.pageInfo.endCursor;
@@ -76,7 +77,7 @@ commits(last:1){totalCount nodes{commit{statusCheckRollup{state contexts(first:5
 
 export async function view(row) {
   const repo = (await graphql(VIEW, { owner: row.owner, name: row.short, number: row.number })).repository, p = repo?.pullRequest;
-  if (!p) throw new Error("PR ini tidak bisa dibaca");
+  if (!p) throw new Error(tr("PR ini tidak bisa dibaca"));
   const who = (n) => n.author?.login ?? "ghost";
   const rollup = p.commits.nodes[0]?.commit.statusCheckRollup;
   const talk = [
@@ -121,10 +122,10 @@ export function parse(text) {
       else if (kind === "-") { f.removed++; f.lines.push({ kind, old: old++, now: null, text: line.slice(1) }); }
       else if (kind === " ") f.lines.push({ kind, old: old++, now: now++, text: line.slice(1) });
     } else if (line.startsWith("+++ ")) f.path = name(line.slice(4)) ?? f.path;
-    else if (line.startsWith("rename from ")) { f.from = line.slice(12); f.note = "diganti nama"; }
-    else if (line.startsWith("new file")) f.note = "baru";
-    else if (line.startsWith("deleted file")) f.note = "dihapus";
-    else if (line.startsWith("Binary files") || line.startsWith("GIT binary patch")) f.note = `${f.note ? `${f.note}, ` : ""}biner`;
+    else if (line.startsWith("rename from ")) { f.from = line.slice(12); f.note = [mark("diganti nama")]; }
+    else if (line.startsWith("new file")) f.note = [mark("baru")];
+    else if (line.startsWith("deleted file")) f.note = [mark("dihapus")];
+    else if (line.startsWith("Binary files") || line.startsWith("GIT binary patch")) f.note = [...(f.note ?? []), mark("biner")];
   }
   return files;
 }
