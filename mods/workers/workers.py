@@ -1,20 +1,31 @@
 #!/usr/bin/env python3
 """The Herdr worker tracker: who works on what, in which phase, and what waits for the person.
 
-The coordinator:
+A coordinator, for the workers it owns (a worker belongs to who started it):
   workers.py projects                                   the repositories under ~/Projects
   workers.py start --project NAME|PATH --agent claude|gemini|codex|agy --title "..." --brief "..."
-                   [--name short-name] [--worktree]     opens a tab and gives the agent its brief
-  workers.py list [--all] | show w3
-  workers.py message w3|coordinator "..."               types a message to it
+                   [--name short-name] [--worktree|--shared]   opens a tab and gives the agent its brief
+  workers.py list [--all] [--everyone] | show w3        --all: archived too; --everyone: other coordinators' too
+  workers.py message w3 "..."                           types a message to it
   workers.py archive w3                                 off the board (its tab stays open)
 A worker, about itself:
   workers.py set w3 [--status idle|research|developing|testing|audit|complete] [--next "..."]
   workers.py progress w3 "one line"
   workers.py report w3 "Markdown"
   workers.py decide w3 "question" [--option "..." --option "..."]
-The panel, for the person:
-  workers.py answer w3 "..." | resume w3 | coordinator | stats
+  workers.py message coordinator "..."                  to the coordinator it belongs to
+The panel, for the person, who may do all of the above to every worker:
+  workers.py answer w3 "..." | resume w3 | stats | assign w3 c2
+  workers.py coordinators                               every coordinator and how many workers it has
+  workers.py coordinator [c2]                           opens it, or says where it runs
+  workers.py coordinator-add --name NAME --agent AGENT [--icon ICON]
+  workers.py coordinator-edit c2 [--name NAME] [--icon ICON] [--agent AGENT] [--fresh] [--close-old]
+                                                        --fresh: a new session; its workers stay with it
+  workers.py coordinator-move c1 c2                     hands all of c1's workers to c2
+  workers.py coordinator-delete c2 [--close-old]        only without workers, and never the last one
+
+Who calls is told from the terminal it runs in: a coordinator changes only its own workers, a worker only
+itself, any other agent nothing. The panel and a plain shell are the person.
 
 Kept in ~/.config/herdr-app/workers/workers.json; every change happens under a lock. Long text
 can be given as "-" and written to standard input.
@@ -28,6 +39,8 @@ STATUSES = ("idle", "research", "developing", "testing", "audit", "complete")
 AGENTS = {"claude": "Claude Code", "gemini": "Gemini CLI", "codex": "Codex", "agy": "Antigravity"}
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "login"}
 EVENTS = 200
+ICONS = ("crown", "star", "flag", "bolt", "compass", "anchor", "rocket", "leaf", "flame", "diamond", "shield", "target")
+MOST = 12
 # USD per million tokens: input, output, cache read. A cache write costs 1.25 x input (5 minutes)
 # or 2 x (1 hour). The first prefix that matches a model wins; an unknown model has no price.
 PRICES = [("claude-fable-5-2", 8, 40, .2), ("claude-fable-5-1", 10, 50, .25), ("claude-fable-5", 10, 50, 1),
@@ -77,6 +90,7 @@ class Store:
         self.folder, self.path, self.write = folder, os.path.join(folder, "workers.json"), write
 
     def __enter__(self):
+        """Older data is brought up to date here, so every command sees one shape; a copy of it is kept first."""
         os.makedirs(self.folder, exist_ok=True)
         self.lock = open(os.path.join(self.folder, ".lock"), "w")
         fcntl.flock(self.lock, fcntl.LOCK_EX)
@@ -84,9 +98,19 @@ class Store:
             with open(self.path, encoding="utf-8") as f:
                 self.state = json.load(f)
         except FileNotFoundError:
-            self.state = {"last": 0, "coordinator": None, "workers": []}
+            self.state = {"last": 0, "workers": []}
         except ValueError as e:
             fail(f"{self.path} is not valid JSON ({e}); nothing was changed")
+        if "coordinators" not in self.state:
+            if self.write and os.path.exists(self.path):
+                os.makedirs(os.path.join(self.folder, "backup"), exist_ok=True)
+                shutil.copy2(self.path, os.path.join(self.folder, "backup", f"workers-{now()}.json"))
+            migrate(self.state)
+        # A worker always belongs to someone: whatever lost its owner goes to the first coordinator.
+        known = {c["id"] for c in self.state["coordinators"]}
+        for w in self.state["workers"]:
+            if w.get("owner") not in known:
+                w["owner"] = self.state["coordinators"][0]["id"]
         return self.state
 
     def __exit__(self, kind, *_):
@@ -100,14 +124,35 @@ class Store:
             self.lock.close()
 
 
+def migrate(state):
+    """From one coordinator to several: the one there was becomes the first and owns every worker, archived ones too."""
+    old = state.pop("coordinator", None) or {}
+    first = {"id": "c1", "name": "COORDINATOR", "icon": ICONS[0], "agent": "claude", "terminal": None, "tab": None, "space": None, "session": None, "folder": None, "created": now()}
+    state.update({"coordinators": [{**first, **old, "id": "c1"}], "lastCoordinator": 1, "former": []})
+    for w in state["workers"]:
+        w["owner"] = "c1"
+
+
 def find(state, id):
     w = next((w for w in state["workers"] if w["id"] == id), None)
     return w or fail(f"there is no worker {id}")
 
 
-def note(w, kind, text):
+def boss(state, id=None):
+    """A coordinator by its id; without one, or as "coordinator", the first."""
+    if id in (None, "", "coordinator"):
+        return state["coordinators"][0]
+    return next((c for c in state["coordinators"] if c["id"] == id), None) or fail(f"there is no coordinator {id}")
+
+
+def owned(state, c):
+    return [w for w in state["workers"] if w["owner"] == c["id"]]
+
+
+def note(w, kind, text, **code):
+    """`code` says in codes what the tracker itself did, so the board can tell it in either language; `text` is for the terminal."""
     w["updated"] = now()
-    w["events"] = ([{"at": w["updated"], "kind": kind, "text": text}] + w["events"])[:EVENTS]
+    w["events"] = ([{"at": w["updated"], "kind": kind, "text": text, **code}] + w["events"])[:EVENTS]
 
 
 # --- projects ---
@@ -133,20 +178,115 @@ def project(name):
     hits = [p for p in projects() if p["name"].lower() == name.lower()]
     if len(hits) == 1:
         return hits[0]
-    fail(f"{'several projects are' if hits else 'no project is'} called {name}; give its path (see: workers.py projects)")
+    fail(f"several projects are called {name}; give its path (see: workers.py projects)" if hits else f"no project is called {name}; give its path (see: workers.py projects)")
 
 
 # --- terminals ---
 
-def running(terminal):
-    """What runs in a terminal: None when it is gone or is back at its shell."""
+def facts(terminal):
     r = call(["hc", "get", terminal, "--json"]) if terminal else None
     try:
-        t = json.loads(r.stdout) if r and r.returncode == 0 else {}
+        return json.loads(r.stdout) if r and r.returncode == 0 else {}
     except ValueError:
-        t = {}
-    front = os.path.basename(((t.get("foreground") or {}).get("argv") or ["sh"])[0]).lstrip("-")
-    return t if t.get("state") == "live" and front not in SHELLS else None
+        return {}
+
+
+def front(t):
+    return os.path.basename(((t.get("foreground") or {}).get("argv") or ["sh"])[0]).lstrip("-")
+
+
+def running(terminal):
+    """What runs in a terminal: None when it is gone or is back at its shell."""
+    t = facts(terminal)
+    return t if t.get("state") == "live" and front(t) not in SHELLS else None
+
+
+# --- who calls ---
+
+def above():
+    """The processes this one runs under: {pid: program}."""
+    table = {}
+    for line in call(["ps", "-axo", "pid=,ppid=,comm="]).stdout.splitlines():
+        part = line.split(None, 2)
+        if len(part) == 3:
+            table[int(part[0])] = (int(part[1]), os.path.basename(part[2]))
+    found, pid = {}, os.getpid()
+    while pid in table and pid not in found:
+        found[pid] = table[pid][1]
+        pid = table[pid][0]
+    return found
+
+
+def here():
+    """The terminal this runs in, or None outside Herdr's terminals (the app's own panels). Its name in the
+    environment counts only when its program is above this one: a variable alone is easily another's."""
+    told, up = os.environ.get("HC_TERMINAL_ID"), above()
+    if told and (not up or facts(told).get("pid") in up):
+        return told
+    inside = "herdr-core" in up.values()
+    if inside:
+        try:
+            live = [t["address"] for t in json.loads(call(["hc", "ls", "--json"]).stdout)["terminals"]]
+        except (ValueError, KeyError):
+            live = []
+        for t in live:
+            if facts(t).get("pid") in up:
+                return t
+    if inside and not told:
+        fail("it can't be told which terminal this runs in; nothing was changed")
+    return told
+
+
+def caller(state):
+    """Who gives this command: ("coordinator", c), ("worker", w), ("former", its name), ("agent", its terminal) or
+    ("person", None). A helper an agent started in a terminal of its own counts as that agent."""
+    first = t = here()
+    seen = set()
+    while t and t not in seen:
+        seen.add(t)
+        mine = [("coordinator", c) for c in state["coordinators"] if c["terminal"] == t]
+        mine += [("worker", w) for w in sorted(state["workers"], key=lambda w: bool(w["archived"])) if w["terminal"] == t]
+        mine += [("former", f["name"]) for f in state["former"] if f["terminal"] == t]
+        about = facts(t)
+        # The agent there ended and the person types at its shell.
+        typed = t == first and about.get("state") == "live" and not about.get("parent") and (front(about) in SHELLS or front(about).startswith("python"))
+        if typed:
+            return "person", None
+        if mine:
+            return mine[0]
+        t = about.get("parent")
+    return ("agent", first) if first and running(first) else ("person", None)
+
+
+def may(state, op, id=None, to=None):
+    """Stops a command its caller has no right to. Returns who it is."""
+    kind, who = caller(state)
+    if kind == "person":
+        return kind, who
+    if kind == "former":
+        fail(f"this session was replaced as coordinator {who}: it can only read now")
+    if kind == "agent":
+        fail("this agent is not a coordinator or a worker of the tracker: it can only read. Open a coordinator from Herdr's sidebar")
+    if op.startswith("coordinator") or op == "assign":
+        fail("only the person sets up coordinators and moves workers between them, in Herdr")
+    if kind == "worker":
+        if op == "message" and id == "coordinator":
+            return kind, who
+        if op not in ("set", "progress", "report", "decide"):
+            fail(f"a worker can't do this; ask your coordinator: message coordinator \"...\"")
+        if id != who["id"]:
+            fail(f"you are {who['id']}: a worker changes only itself, not {id}")
+        return kind, who
+    if op == "start":
+        if to and to != who["id"]:
+            fail(f"you are {who['id']} ({who['name']}): a coordinator starts workers only for itself")
+        return kind, who
+    if id == "coordinator" or re.fullmatch(r"c\d+", id or ""):
+        fail("a coordinator writes only to its own workers")
+    w = find(state, id)
+    if w["owner"] != who["id"]:
+        fail(f"{id} belongs to coordinator {boss(state, w['owner'])['name']} ({w['owner']}), not to you ({who['id']}); nothing was changed")
+    return kind, who
 
 
 def send(terminal, text):
@@ -165,10 +305,9 @@ def send(terminal, text):
 
 
 def tell(state, w, text):
-    """Lets the coordinator know, if it is there. Never fails the worker's own command."""
-    c = state.get("coordinator") or {}
+    """Lets the coordinator it belongs to know, if it is there. Never fails the worker's own command."""
     try:
-        send(c.get("terminal"), f"[{w['id']} {w['name']} · {w['project']}] {text}")
+        send(boss(state, w["owner"])["terminal"], f"[{w['id']} {w['name']} · {w['project']}] {text}")
     except SystemExit:
         pass
 
@@ -216,12 +355,17 @@ def command(w, folder):
     agent = w["agent"]
     if agent == "claude":
         return ["claude", *allowed(prefix_of(folder), [f"{op} {w['id']}" for op in ("set", "progress", "report", "decide")]), "--session-id", w["session"], "--name", w["name"]]
+    return plain(agent, folder)
+
+
+def plain(agent, folder):
+    """How the others start; their first message follows as the last argument."""
     if agent == "codex":
         # Its sandbox writes only in the project: the tracker's folder is added, for its reports.
         # Without a shared daemon each session keeps its own terminal; older versions have none, nor the flag.
         own = ["--no-daemon"] if "--no-daemon" in call(["codex", "--help"]).stdout else []
         return ["codex", *own, "-c", f"sandbox_workspace_write.writable_roots={json.dumps([folder])}"]
-    # The brief follows as the last argument; agy takes it only after -i.
+    # agy takes the message only after -i.
     return ["agy", "-i"] if agent == "agy" else [agent]
 
 
@@ -252,9 +396,22 @@ def start(folder, a):
         fail(f"{a['agent']} is not installed")
     name = clean(a["name"], "name", 40, True) or re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:28].strip("-") or p["name"]
     w = {"name": name, "project": p["name"], "folder": p["folder"], "repo": p["folder"], "branch": None, "agent": a["agent"], "title": title, "brief": brief,
-         "status": "idle", "next": "Membaca brief", "decision": None, "report": None, "terminal": None, "tab": None, "space": None,
+         "status": "idle", "next": "Membaca brief", "auto": "brief", "decision": None, "report": None, "terminal": None, "tab": None, "space": None,
          "session": str(uuid.uuid4()) if a["agent"] == "claude" else None, "created": now(), "updated": now(), "archived": None, "events": []}
     with Store(folder) as state:
+        kind, who = may(state, "start", to=a["coordinator"])
+        owner = who if kind == "coordinator" else boss(state, a["coordinator"])
+        w["owner"] = owner["id"]
+        if not a["worktree"]:
+            # One being opened has no terminal yet.
+            busy = [x for x in state["workers"] if x["repo"] == p["folder"] and x["folder"] == p["folder"] and not x["archived"] and x["status"] != "complete"
+                    and (running(x["terminal"]) if x["terminal"] else now() - x["created"] < 600000)]
+            others = [x for x in busy if x["owner"] != owner["id"]]
+            if others and not a["shared"]:
+                x = others[0]
+                fail(f"{x['id']} of coordinator {boss(state, x['owner'])['name']} works in {p['name']} too. Use --worktree, so they don't change the same files, or --shared if the person wants them in one folder")
+            if busy:
+                print(f"note: {', '.join(x['id'] for x in busy)} also works in this folder; --worktree keeps them apart", file=sys.stderr)
         state["last"] += 1
         w["id"] = f"w{state['last']}"
         note(w, "added", title)
@@ -274,34 +431,181 @@ def start(folder, a):
         # The worker may have reported already: only what was made here is written.
         kept = find(state, w["id"])
         kept.update({k: w[k] for k in ("terminal", "tab", "space", "folder", "branch")})
-        note(kept, "worker", f"{AGENTS[w['agent']]} di {w['terminal']}, {w['folder']}" + (f", branch {w['branch']}" if w["branch"] else ""))
+        note(kept, "worker", f"{AGENTS[w['agent']]} di {w['terminal']}, {w['folder']}" + (f", branch {w['branch']}" if w["branch"] else ""),
+             ev="opened", agent=w["agent"], terminal=w["terminal"], folder=w["folder"], branch=w["branch"])
         if not trusted(w["folder"], w["agent"]) and kept["status"] == "idle":
             kept["decision"] = {"at": now(), "kind": "trust", "text": f"{AGENTS[w['agent']]} belum pernah diizinkan bekerja di folder ini. Buka worker, lalu jawab pertanyaannya di sana.", "options": []}
     return w["id"]
 
 
-# --- the coordinator ---
+# --- the coordinators ---
 
-def coordinator(folder):
+def guide(folder, c):
+    path = os.path.join(folder, "COORDINATOR.md")
+    if not os.path.exists(path):
+        path = os.path.join(os.path.dirname(SCRIPT), "COORDINATOR.md")
+    with open(path, encoding="utf-8") as f:
+        return f.read().replace("{ME}", prefix_of(folder)).replace("{NAME}", c["name"]).replace("{ID}", c["id"])
+
+
+def launch(folder, c, resumed):
+    """Opens a tab with this coordinator's agent and says where it is. Writes nothing down."""
+    where, label, task = ROOT if os.path.isdir(ROOT) else HOME, c["name"], None
+    text, session = guide(folder, c), c["session"] if resumed else None
+    if c["agent"] == "claude":
+        session = session or str(uuid.uuid4())
+        argv = ["claude", *allowed(prefix_of(folder), ("projects", "list", "show", "start", "message", "archive")), "--resume" if resumed else "--session-id", session, "--name", label, "--append-system-prompt", text]
+    else:
+        # The others have no option for standing instructions: they get them as the first message, and
+        # as a file to read again when a long conversation was shortened.
+        kept = os.path.join(folder, f"guide-{c['id']}.md")
+        with open(kept, "w", encoding="utf-8") as f:
+            f.write(text)
+        argv, task = plain(c["agent"], folder), f"{text}\n\n---\nThese are your standing instructions, kept in {kept}: read that file again whenever they are no longer in front of you. Start nothing yet. Run `{prefix_of(folder)} list` to see your workers, say in one line that you are ready, and wait."
+    what = {"folder": where, "argv": argv, "focus": False, **({"task": task} if task else {})}
+    # Beside another coordinator when one has a space, else in a new one.
     with Store(folder, write=False) as state:
-        c = state.get("coordinator")
-    if c and running(c["terminal"]):
-        return c["terminal"]
-    guide = os.path.join(folder, "COORDINATOR.md")
-    if not os.path.exists(guide):
-        guide = os.path.join(os.path.dirname(SCRIPT), "COORDINATOR.md")
-    with open(guide, encoding="utf-8") as f:
-        prompt = f.read().replace("{ME}", prefix_of(folder))
-    where = ROOT if os.path.isdir(ROOT) else HOME
-    old = c and c.get("session")
-    resumed = bool(old and glob.glob(os.path.join(HOME, ".claude/projects/*", f"{old}.jsonl")))
-    session = old if resumed else str(uuid.uuid4())
-    argv = ["claude", *allowed(prefix_of(folder), ("projects", "list", "show", "start", "message", "archive")), "--resume" if resumed else "--session-id", session, "--name", "COORDINATOR", "--append-system-prompt", prompt]
-    made = answer_of(["herdr-app", "do", "space.new", json.dumps({"folder": where, "argv": argv, "focus": False, "tab": "COORDINATOR", "name": "Coordinator", "machine": ""})], "the coordinator was not opened")
-    with Store(folder) as state:
-        state["coordinator"] = {"terminal": made["terminal"], "tab": made["tab"], "space": made["space"], "session": session, "folder": where, "agent": "claude",
-                                "created": (c or {}).get("created") if resumed else now(), "trusted": trusted(where)}
+        had = [x["space"] for x in state["coordinators"] if x["space"]]
+    there = {s["id"] for s in answer_of(["herdr-app", "ls"], "the spaces cannot be read")["spaces"]}
+    space = next((s for s in had if s in there), None)
+    do = ["tab.new", {**what, "space": space, "name": label}] if space else ["space.new", {**what, "tab": label, "name": "Coordinator", "machine": ""}]
+    made = answer_of(["herdr-app", "do", do[0], json.dumps(do[1])], "the coordinator was not opened")
+    return {"terminal": made["terminal"], "tab": made["tab"], "space": made["space"], "session": session, "folder": where, "trusted": trusted(where, c["agent"])}
+
+
+class Opening:
+    """One at a time for each coordinator, so two clicks don't open two sessions."""
+
+    def __init__(self, folder, id):
+        self.path = os.path.join(folder, f".open-{id}")
+
+    def __enter__(self):
+        self.lock = open(self.path, "w")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+
+    def __exit__(self, *_):
+        self.lock.close()
+
+
+def coordinator(folder, id):
+    with Store(folder, write=False) as state:
+        id = boss(state, id)["id"]
+    with Opening(folder, id):
+        with Store(folder, write=False) as state:
+            c = boss(state, id)
+        if running(c["terminal"]):
+            return c["terminal"]
+        resumed = bool(c["agent"] == "claude" and c["session"] and glob.glob(os.path.join(HOME, ".claude/projects/*", f"{c['session']}.jsonl")))
+        made = launch(folder, c, resumed)
+        with Store(folder) as state:
+            boss(state, id).update(made)
     return made["terminal"]
+
+
+def named(state, name, but=None):
+    name = clean(name, "name", 40, True)
+    if not name:
+        fail("a name is needed")
+    if any(c["name"].lower() == name.lower() and c["id"] != but for c in state["coordinators"]):
+        fail(f"a coordinator is called {name} already")
+    return name
+
+
+def installed(agent):
+    if not shutil.which(agent):
+        fail(f"{agent} is not installed")
+    return agent
+
+
+def add(folder, a):
+    installed(a["agent"])
+    with Store(folder) as state:
+        if len(state["coordinators"]) >= MOST:
+            fail(f"there are {MOST} coordinators already; that is the most")
+        name = named(state, a["name"])
+        state["lastCoordinator"] += 1
+        c = {"id": f"c{state['lastCoordinator']}", "name": name, "icon": a["icon"] or ICONS[(state["lastCoordinator"] - 1) % len(ICONS)], "agent": a["agent"],
+             "terminal": None, "tab": None, "space": None, "session": None, "folder": None, "created": now()}
+        state["coordinators"].append(c)
+    return c["id"]
+
+
+def retire(state, c):
+    """Its session loses its rights, whether its tab stays open or not."""
+    if c["terminal"]:
+        state["former"] = ([{"terminal": c["terminal"], "name": c["name"], "at": now()}] + state["former"])[:50]
+
+
+def edit(folder, a):
+    id = a["id"]
+    with Opening(folder, id if re.fullmatch(r"c\d+", id) else "c1"):
+        with Store(folder, write=False) as state:
+            c = dict(boss(state, id))
+            before = c["tab"]
+            name = named(state, a["name"], c["id"]) if a["name"] is not None else c["name"]
+        id, agent, old = c["id"], a["agent"] or c["agent"], c["terminal"]
+        if agent != c["agent"]:
+            installed(agent)
+            if old and not a["fresh"]:
+                fail("a conversation can't move to another provider: a new session is needed (--fresh). The old tab stays open unless --close-old is given")
+        # The new session is opened before anything is written: when that fails, all stays as it was.
+        made = launch(folder, {**c, "name": name, "agent": agent, "session": None}, False) if a["fresh"] else {}
+        with Store(folder) as state:
+            c = boss(state, id)
+            named(state, name, id)
+            if made:
+                retire(state, c)
+            if agent != c["agent"]:
+                c["session"] = None
+            c.update({"name": name, "agent": agent, "icon": a["icon"] or c["icon"], **made})
+            tab = c["tab"]
+    if made and old and a["close_old"]:
+        close(old)
+    elif made and running(old):
+        call(["herdr-app", "do", "tab.rename", json.dumps({"id": before, "name": f"{c['name']} (old)"})])
+    if a["name"] is not None and not made and tab and running(old):
+        call(["herdr-app", "do", "tab.rename", json.dumps({"id": tab, "name": name})])
+    return id
+
+
+def close(terminal):
+    if running(terminal):
+        answer_of(["herdr-app", "do", "terminal.kill", json.dumps({"terminal": terminal})], "the old session was not closed")
+
+
+def delete(folder, a):
+    with Store(folder) as state:
+        c = boss(state, a["id"])
+        mine = owned(state, c)
+        if len(state["coordinators"]) == 1:
+            fail("the last coordinator can't be deleted")
+        if mine:
+            fail(f"{c['name']} still has {len(mine)} workers, archived ones included: move them to another coordinator first")
+        retire(state, c)
+        state["coordinators"].remove(c)
+    if a["close_old"]:
+        close(c["terminal"])
+    return c["id"]
+
+
+def move(folder, to, worker=None, source=None):
+    """One worker, or all of a coordinator's with the archived ones."""
+    with Store(folder) as state:
+        c = boss(state, to)
+        those = [find(state, worker)] if worker else owned(state, boss(state, source))
+        those = [w for w in those if w["owner"] != c["id"]]
+        for w in those:
+            was, seen = boss(state, w["owner"])["name"], w["updated"]
+            w["owner"] = c["id"]
+            note(w, "worker", f"pindah dari {was} ke {c['name']}", ev="moved", was=was, to=c["name"])
+            w["updated"] = seen  # not news of its work
+    shown = [w["id"] for w in those if not w["archived"]]
+    if shown:
+        try:
+            send(c["terminal"], f"[tracker] The person moved these workers to you: {', '.join(shown)}. See them with: {prefix_of(folder)} list")
+        except SystemExit:
+            pass
+    return " ".join(w["id"] for w in those)
 
 
 def resume(folder, id):
@@ -315,7 +619,7 @@ def resume(folder, id):
     with Store(folder) as state:
         w = find(state, id)
         w.update(made)
-        note(w, "worker", f"sesi dilanjutkan di {made['terminal']}")
+        note(w, "worker", f"sesi dilanjutkan di {made['terminal']}", ev="resumed", terminal=made["terminal"])
     return made["terminal"]
 
 
@@ -391,6 +695,8 @@ def main():
     a.add_argument("--brief", required=True)
     a.add_argument("--name", default="")
     a.add_argument("--worktree", action="store_true")
+    a.add_argument("--shared", action="store_true", help="in one folder with another coordinator's worker")
+    a.add_argument("--coordinator", help="whose worker it is; only the person chooses")
     a = s.add_parser("set")
     a.add_argument("id")
     a.add_argument("--status", choices=STATUSES)
@@ -401,11 +707,36 @@ def main():
         a.add_argument("text")
         if op == "decide":
             a.add_argument("--option", action="append", default=[])
+        if op == "answer":
+            a.add_argument("--asked", type=int, help="only if this is still the question: when it was asked")
     for op in ("show", "archive", "resume"):
         s.add_parser(op).add_argument("id")
-    s.add_parser("list").add_argument("--all", action="store_true")
-    for op in ("projects", "coordinator", "stats"):
+    a = s.add_parser("list")
+    a.add_argument("--all", action="store_true")
+    a.add_argument("--everyone", action="store_true")
+    for op in ("projects", "stats", "coordinators", "migrate"):
         s.add_parser(op)
+    s.add_parser("coordinator").add_argument("id", nargs="?")
+    a = s.add_parser("coordinator-add")
+    a.add_argument("--name", required=True)
+    a.add_argument("--agent", required=True, choices=list(AGENTS))
+    a.add_argument("--icon", choices=ICONS)
+    a = s.add_parser("coordinator-edit")
+    a.add_argument("id")
+    a.add_argument("--name")
+    a.add_argument("--agent", choices=list(AGENTS))
+    a.add_argument("--icon", choices=ICONS)
+    a.add_argument("--fresh", action="store_true")
+    a.add_argument("--close-old", action="store_true")
+    a = s.add_parser("coordinator-delete")
+    a.add_argument("id")
+    a.add_argument("--close-old", action="store_true")
+    a = s.add_parser("coordinator-move")
+    a.add_argument("id")
+    a.add_argument("to")
+    a = s.add_parser("assign")
+    a.add_argument("id")
+    a.add_argument("to")
     a = vars(p.parse_args())
     folder, op, id = os.path.abspath(a["dir"]), a["op"], a.get("id")
     for k in ("text", "brief"):
@@ -416,40 +747,57 @@ def main():
         return print(json.dumps(projects(), ensure_ascii=False, indent=1))
     if op == "start":
         return print(start(folder, a))
-    if op == "coordinator":
-        return print(coordinator(folder))
-    if op == "resume":
-        return print(resume(folder, id))
-    if op in ("list", "show", "stats"):
+    if op == "migrate":
+        with Store(folder) as state:
+            pass
+        return print(f"{len(state['coordinators'])} coordinators, {len(state['workers'])} workers")
+    if op not in ("list", "show", "stats", "coordinators"):
         with Store(folder, write=False) as state:
             pass
+        may(state, op, id)
+    if op in ("coordinator", "coordinator-add", "coordinator-edit", "coordinator-delete", "coordinator-move", "assign", "resume"):
+        return print({"coordinator": lambda: coordinator(folder, id), "coordinator-add": lambda: add(folder, a), "coordinator-edit": lambda: edit(folder, a), "coordinator-delete": lambda: delete(folder, a),
+                      "coordinator-move": lambda: move(folder, a["to"], source=id), "assign": lambda: move(folder, a["to"], worker=id), "resume": lambda: resume(folder, id)}[op]())
+    if op in ("list", "show", "stats", "coordinators"):
+        with Store(folder, write=False) as state:
+            pass
+        if op == "coordinators":
+            return print(json.dumps([{**{k: c[k] for k in ("id", "name", "icon", "agent", "terminal")}, "running": bool(running(c["terminal"])), "workers": sum(not w["archived"] for w in owned(state, c)), "archived": sum(bool(w["archived"]) for w in owned(state, c))} for c in state["coordinators"]], ensure_ascii=False, indent=1))
         shown = [w for w in state["workers"] if a.get("all") or not w["archived"]]
         if op == "show":
             return print(json.dumps(find(state, id), ensure_ascii=False, indent=1))
         if op == "list":
-            for w in shown:
-                print("\t".join([w["id"], w["project"], w["agent"], w["status"] + (" (archived)" if w["archived"] else ""), w["title"], f"NEEDS A DECISION: {w['decision']['text']}" if w["decision"] else f"next: {w['next'] or '-'}"]))
+            # A coordinator sees its own; anyone else, and with --everyone, all of them with whose they are.
+            kind, who = caller(state) if len(state["coordinators"]) > 1 and not a["everyone"] else (None, None)
+            mine = [w for w in shown if kind != "coordinator" or w["owner"] == who["id"]]
+            if len(mine) < len(shown):
+                print(f"note: {len(shown) - len(mine)} more of other coordinators (--everyone)", file=sys.stderr)
+            several = len({w["owner"] for w in mine}) > 1
+            for w in mine:
+                print("\t".join([w["id"], w["project"], w["agent"], w["status"] + (" (archived)" if w["archived"] else ""), w["title"], f"NEEDS A DECISION: {w['decision']['text']}" if w["decision"] else f"next: {w['next'] or '-'}"] + [f"of {w['owner']} {boss(state, w['owner'])['name']}"] * several))
             return
-        out, c = {w["id"]: {"usage": usage(w["session"]), "git": git(w["folder"])} for w in shown}, state["coordinator"]
-        if c:
-            out["coordinator"] = {"usage": usage(c["session"]), "git": None}
+        out = {w["id"]: {"usage": usage(w["session"]), "git": git(w["folder"])} for w in shown}
+        out.update({c["id"]: {"usage": usage(c["session"]), "git": None} for c in state["coordinators"]})
         return print(json.dumps(out, ensure_ascii=False))
 
     text = clean(a.get("text"), op, 40000 if op == "report" else 4000, op in ("progress", "decide"))
     if op not in ("set", "archive") and not text:
         fail("a text is needed")
-    if op == "message" and id == "coordinator":
+    if op == "message" and (id == "coordinator" or re.fullmatch(r"c\d+", id)):
         with Store(folder, write=False) as state:
-            c = state["coordinator"] or {}
-        send(c.get("terminal"), text)
+            kind, who = caller(state)
+        send((boss(state, who["owner"]) if kind == "worker" else boss(state, id))["terminal"], f"[{who['id']} {who['name']} · {who['project']}] {text}" if kind == "worker" else text)
         return print(id)
     if op in ("answer", "message"):
         # Sent before it is written down, so the board never shows an answer that did not arrive.
         with Store(folder, write=False) as state:
             w = find(state, id)
         q = w["decision"]
+        if op == "answer" and a["asked"] and (q or {}).get("at") != a["asked"]:
+            fail("this question was already answered or replaced; nothing was sent")
         send(w["terminal"], f"My decision on \"{q['text']}\": {text}" if op == "answer" and q else text)
     with Store(folder) as state:
+        may(state, op, id)  # again under the lock: it may have changed hands meanwhile
         w = find(state, id)
         if op in ("set", "progress", "report") and w["decision"] and w["decision"].get("kind") == "trust":
             w["decision"] = None  # it works, so the folder was allowed
@@ -461,6 +809,7 @@ def main():
                 w["status"] = a["status"]
             if a["next"] is not None:
                 w["next"] = clean(a["next"], "next", 500, True)
+                w.pop("auto", None)
             note(w, "set", ", ".join([f"status={w['status']}"] * bool(a["status"]) + [f"next={w['next']}"] * (a["next"] is not None)))
             if w["status"] == "complete" != before:
                 tell(state, w, f"complete. Read its report: {prefix_of(folder)} show {id}")
@@ -480,7 +829,7 @@ def main():
             note(w, "message", text)
         elif op == "archive":
             w["archived"] = now()
-            note(w, "archived", "dilepas dari board")
+            note(w, "archived", "dilepas dari board", ev="archived")
     print(id)
 
 

@@ -1,4 +1,4 @@
-// The look the dashboards share: Inbox, Kanban, Jira, Issues and PR. Edit shared-ui/modal.js, then
+// The look the dashboards share: Inbox, Kanban, Slack, Jira, Sentry, Issues and PR. Edit shared-ui/modal.js, then
 // run shared-ui/sync.py: a mod can't import another mod's files, so each has its own copy.
 //
 // Every piece takes the theme first and only draws. Text sizes: 20 an item's title, 18 the
@@ -6,6 +6,7 @@
 // line, 10.5 labels. Radii: 8 boxes, 7 buttons and fields, 6 chips.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, Textarea } from "gpui-base";
+import { tr, retell, called } from "./i18n.js";
 
 const CHROME = (name) => `mods/workspace-chrome/${name}.svg`;
 const click = (action) => (_e, cx) => { action(cx); cx.notify(); };
@@ -31,10 +32,10 @@ export const stat = (t, id, label, value, on, action, color = t.foreground) => v
 // The icons in the corner, with how often it reads again under them.
 export const corner = (icons, auto = []) => v_flex().flex_none().gap(3).items_end().child(h_flex().gap(2).children(icons)).children(auto);
 
-export const auto = (t, id, choices, now, set) => h_flex().gap(1).items_center().child(div().pr(4).text_size(10.5).text_color(t.dim).child("Auto"))
+export const auto = (t, id, choices, now, set) => h_flex().gap(1).items_center().child(div().pr(4).text_size(10.5).text_color(t.dim).child(tr("Auto")))
   .children(choices.map(([m, label]) => h_flex().id(`${id}-${m}`).h(19).px(5).items_center().rounded(5).cursor_pointer().text_size(10.5)
     .text_color(now === m ? t.foreground : t.dim).when(now === m, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-    .tooltip(m ? `Ambil ulang tiap ${m} menit selama dashboard terbuka` : "Hanya ambil ulang manual").on_click(click(() => set(m))).child(label)));
+    .tooltip(m ? tr("Ambil ulang tiap {0} menit selama dashboard terbuka", m) : tr("Hanya ambil ulang manual")).on_click(click(() => set(m))).child(label)));
 
 // --- buttons ---
 
@@ -42,13 +43,13 @@ export const icon = (t, id, path, tip, action, spin) => h_flex().id(id).size(28)
   .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).accessibility_label(tip).on_click(click(action))
   .child(spin ? svg(CHROME("spinner")).size(14).flex_none().spin(900) : svg(path).size(14).flex_none());
 
-// A filter, a choice or a small action. `o`: count, tip, icon, dot, color.
+// A filter, a choice or a small action. `o`: count, tip, icon, dot, color, max (its widest: a longer name is cut).
 export const chip = (t, id, label, on, action, o = {}) => h_flex().id(id).h(24).px(8).gap(6).flex_none().items_center().rounded(6).cursor_pointer().text_size(11.5)
   .border_1().border_color(on ? t.accent : t.border).text_color(o.color ?? (on ? t.foreground : t.muted)).when(Boolean(on), (el) => el.bg(t.selected))
   .hover((s) => (o.color ? s.bg(t.hover) : s.bg(t.hover).text_color(t.foreground))).when(Boolean(o.tip), (el) => el.tooltip(o.tip))
   .on_click(click(action))
-  .when(Boolean(o.dot), (el) => el.child(div().size(6).rounded(3).flex_none().bg(o.dot))).when(Boolean(o.icon), (el) => el.child(svg(o.icon).size(12).flex_none())).child(label)
-  .when(o.count !== undefined, (el) => el.child(div().text_color(t.dim).child(String(o.count))));
+  .when(Boolean(o.dot), (el) => el.child(div().size(6).rounded(3).flex_none().bg(o.dot))).when(Boolean(o.icon), (el) => el.child(svg(o.icon).size(12).flex_none())).when(Boolean(o.max), (el) => el.max_w(o.max)).child(o.max ? div().min_w(0).truncate().child(label) : label)
+  .when(o.count !== undefined, (el) => el.child(div().flex_none().text_color(t.dim).child(String(o.count))));
 
 // `o.look`: "main" (the one thing to do here), "good", "bad" or none; `o.ready` false fades it, and
 // it then does nothing, unless `o.says`: its action tells what is missing.
@@ -109,7 +110,7 @@ export const link = (t, id, name, note, path, action) => h_flex().id(id).flex_no
   .child(v_flex().flex_1().min_w(0).gap(2).child(div().truncate().text_size(12.5).child(name)).child(div().truncate().text_size(11).text_color(t.dim).child(note))).child(svg(path).size(13).flex_none().text_color(t.muted));
 export const comment = (t) => v_flex().flex_none().w_full().p(12).gap(6).rounded(8).border_1().border_color(t.border);
 export const composer = (t) => v_flex().flex_none().px(22).py(12).gap(8).border_t(1).border_color(t.border);
-export const says = (t, problem, idle) => div().flex_1().min_w(0).truncate().text_size(11.5).text_color(problem ? t.blocked : t.dim).child(problem || idle);
+export const says = (t, problem, idle) => div().flex_1().min_w(0).truncate().text_size(11.5).text_color(problem ? t.blocked : t.dim).child(problem ? retell(problem) : idle);
 
 // --- workers ---
 
@@ -117,8 +118,8 @@ export const mark = (t, p) => (!p?.icon ? svg(CHROME("terminal")).size(14).flex_
   : p.tint ? svg(p.icon).size(14).flex_none().text_color(t.foreground) : image(p.icon).size(14).flex_none());
 export const dot = (t, status) => (status ? [div().size(6).rounded(3).flex_none().bg(t[status] ?? t.dim)] : []);
 // The worker chosen, `idle` while there is none, and a line of the list of them.
-export const target = (t, id, to, idle, action) => select(t, id, to?.name ?? idle, false, action, { tall: true, set: Boolean(to), tip: "Pilih worker", before: to ? [mark(t, to.program)] : [], after: dot(t, to?.status) }).w(300);
-export const worker = (t, id, w, on, action, hint = w.hint) => line(t, id, on, action).child(mark(t, w.program)).child(div().flex_1().min_w(0).truncate().child(w.name))
+export const target = (t, id, to, idle, action) => select(t, id, to ? called(to.name) : idle, false, action, { tall: true, set: Boolean(to), tip: tr("Pilih buruh"), before: to ? [mark(t, to.program)] : [], after: dot(t, to?.status) }).w(300);
+export const worker = (t, id, w, on, action, hint = w.hint) => line(t, id, on, action).child(mark(t, w.program)).child(div().flex_1().min_w(0).truncate().child(called(w.name)))
   .child(div().flex_none().max_w(320).truncate().text_size(11).text_color(t.dim).child(hint)).children(dot(t, w.status));
 
 // Whom the box under an item is for, and what happened before.
@@ -130,5 +131,18 @@ export const loading = (t, text) => h_flex().flex_none().gap(8).items_center().t
 // Where the item would be, while none is chosen.
 export const blank = (child) => div().flex_1().min_h(0).px(22).py(16).child(child);
 export const none = (t, text) => div().flex_none().text_size(12.5).text_color(t.dim).child(text);
-export const wrong = (t, text) => div().flex_none().text_size(12.5).text_color(t.blocked).child(text);
+export const wrong = (t, text) => div().flex_none().text_size(12.5).text_color(t.blocked).child(retell(text));
 export const failed = (t, text, again) => v_flex().flex_none().p(12).gap(10).items_start().rounded(8).border_1().border_color(t.border).child(wrong(t, text)).child(again);
+
+// --- one of a few, side by side ---
+
+// `choices`: [value, its word, { icon, color, count, tip }]. With counts: two lines, the number on top.
+export const segments = (t, id, choices, now, set) => h_flex().w_full().flex_none().p(2).gap(2).rounded(8).border_1().border_color(t.border).bg(t.background)
+  .children(choices.map(([value, word, o]) => {
+    const on = value === now, tall = o.count !== undefined, picture = svg(o.icon ?? CHROME("layers")).size(12).flex_none().text_color(on || o.count ? o.color : t.dim);
+    const name = div().min_w(0).truncate().text_size(tall ? 10.5 : 12).text_color(on ? t.foreground : t.muted).child(word);
+    return v_flex().id(`${id}-${value}`).flex_1().min_w(0).h(tall ? 42 : 28).px(2).gap(1).items_center().justify_center().rounded(6).cursor_pointer().overflow_hidden()
+      .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover))).when(Boolean(o.tip), (el) => el.tooltip(o.tip)).on_click(click((cx) => set(value, cx)))
+      .when(tall, (el) => el.child(h_flex().gap(5).items_center().child(picture).child(div().text_size(14).font_semibold().text_color(on ? t.foreground : t.muted).child(String(o.count)))).child(name))
+      .when(!tall, (el) => el.child(h_flex().max_w_full().min_w(0).gap(6).items_center().child(picture).child(name)));
+  }));
