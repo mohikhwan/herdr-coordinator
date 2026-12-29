@@ -7,11 +7,21 @@
 
 Kept in ~/.config/herdr-app/inbox/inbox.json; every change happens under a lock, so agents and
 the panel can write at the same time. `open` beside it holds the number of open items.
+
+The person makes labels in the panel and puts them on items: `labels` has their ids, names and
+colors, an item the ids of its own. How far an item is (`stage`: todo, doing, waiting, done) is the
+person's to set, in the panel; handing it to an agent makes it doing. It is apart from its kind and
+from the status line agents write. `done` holds when it was finished and always agrees with it. What happened is kept as a code (`ev`), never as a sentence, so
+the panel can say it in either language; older entries still have their sentence (`text`).
 """
 import argparse, fcntl, json, os, sys, tempfile, time
 
 KINDS = ("todo", "reply", "review", "decide")
+STAGES = ("todo", "doing", "waiting", "done")
 HISTORY = 100
+# Colors by name: the panel draws each in the theme's own shade of it.
+COLORS = ("red", "yellow", "green", "cyan", "blue", "purple", "gray")
+LABELS = 60
 
 
 def fail(text):
@@ -36,10 +46,63 @@ def text(value, name, most):
     return value
 
 
+def label_change(state, op):
+    """Makes, changes or deletes a label, or puts one on an item. An item's own dates stay as they are."""
+    kind, labels = op["op"], state.setdefault("labels", [])
+    label = next((l for l in labels if l["id"] == op.get("label")), None)
+    if kind != "label-add" and not label:
+        fail(f"there is no label {op.get('label')}")
+    if kind in ("label-add", "label-edit"):
+        name = " ".join(text(op.get("name"), "name", 40).split())
+        if not name:
+            fail("a name is needed")
+        if op.get("color") not in COLORS:
+            fail(f"color is one of {', '.join(COLORS)}")
+        if any(l is not label and l["name"].casefold() == name.casefold() for l in labels):
+            fail(f"there is already a label {name}")
+        if not label:
+            if len(labels) >= LABELS:
+                fail(f"there can be {LABELS} labels")
+            state["lastLabel"] = state.get("lastLabel", 0) + 1
+            label = {"id": f"l{state['lastLabel']}"}
+            labels.append(label)
+        label.update(name=name, color=op["color"])
+        # One made at an item is put on it in the same change.
+        item = next((i for i in state["items"] if i["id"] == op.get("item")), None)
+        if item and label["id"] not in item.get("labels", []):
+            item["labels"] = item.get("labels", []) + [label["id"]]
+    elif kind == "label-delete":
+        labels.remove(label)
+        for i in state["items"]:
+            if label["id"] in i.get("labels", []):
+                i["labels"].remove(label["id"])
+    else:
+        item = next((i for i in state["items"] if i["id"] == op.get("id")), None)
+        if not item:
+            fail(f"there is no item {op.get('id')}")
+        has = [x for x in item.get("labels", []) if x != label["id"]]
+        item["labels"] = has + [label["id"]] if op.get("on") else has
+    return label["id"]
+
+
+def chosen(state, op):
+    """The labels an item is saved with: the known ones, each once."""
+    known = [l["id"] for l in state.get("labels", [])]
+    return [x for x in known if x in (op.get("labels") or [])]
+
+
+def staged(item):
+    """How far an item is. Older ones have no stage, and `done` is what counts."""
+    now = item.get("stage")
+    return "done" if item.get("done") else now if now in STAGES[:-1] else "todo"
+
+
 def change(state, op):
     """Applies one change and returns the id it was about."""
     now, kind = int(time.time() * 1000), op.get("op")
-    by = text(op.get("from"), "from", 80) or "saya"
+    if kind in ("label-add", "label-edit", "label-delete", "tag"):
+        return label_change(state, op)
+    by = text(op.get("from"), "from", 80) or "me"
     if kind == "add":
         title = " ".join(text(op.get("title"), "title", 500).split())
         if not title:
@@ -48,8 +111,8 @@ def change(state, op):
             fail(f"kind is one of {', '.join(KINDS)}")
         state["last"] += 1
         item = {"id": f"i{state['last']}", "kind": op.get("kind", "todo"), "title": title, "note": text(op.get("note"), "note", 20000),
-                "from": by, "folder": op.get("folder") or None, "created": now, "updated": now, "done": None, "status": None, "sent": None,
-                "history": [{"at": now, "text": f"dicatat oleh {by}"}]}
+                "from": by, "folder": op.get("folder") or None, "created": now, "updated": now, "done": None, "stage": "todo", "status": None, "sent": None,
+                "labels": chosen(state, op), "history": [{"at": now, "ev": "added", "by": by}]}
         state["items"].append(item)
         return item["id"]
     item = next((i for i in state["items"] if i["id"] == op.get("id")), None)
@@ -65,25 +128,39 @@ def change(state, op):
         if op.get("kind") not in KINDS:
             fail(f"kind is one of {', '.join(KINDS)}")
         item.update(title=title, note=text(op.get("note"), "note", 20000), kind=op["kind"], folder=op.get("folder") or None)
-        line = "diubah"
+        if "labels" in op:
+            item["labels"] = chosen(state, op)
+        event = {"ev": "edited"}
     elif kind == "status":
         line = " ".join(text(op.get("text"), "status", 2000).split())
         if not line:
             fail("a status text is needed")
         item["status"] = {"text": line, "at": now, "by": by}
-        line = f"{by}: {line}"
+        event = {"ev": "status", "by": by, "text": line}
     elif kind == "sent":
         item["sent"] = {"to": op["to"], "terminal": op.get("terminal"), "at": now}
-        item["status"] = {"text": f"Dikirim ke {op['to']}", "at": now, "by": "saya"}
-        line = f"dikirim ke {op['to']}: {' '.join(str(op.get('text', '')).split())[:300]}"
+        item["status"] = {"ev": "sent", "to": op["to"], "text": "", "at": now, "by": "me"}
+        item["done"], item["stage"] = None, "doing"
+        event = {"ev": "sent", "to": op["to"], "text": " ".join(str(op.get("text", "")).split())[:300]}
     elif kind == "done":
-        item["done"], line = now, f"selesai ({by})"
+        item["done"], item["stage"], event = now, "done", {"ev": "done", "by": by}
     elif kind == "reopen":
-        item["done"], line = None, f"dibuka lagi ({by})"
+        # One that is open already keeps how far it is.
+        item["stage"] = "todo" if item["done"] else staged(item)
+        item["done"], event = None, {"ev": "reopened", "by": by}
+    elif kind == "stage":
+        to = op.get("to")
+        if to not in STAGES:
+            fail(f"stage is one of {', '.join(STAGES)}")
+        if to == staged(item):
+            return item["id"]
+        item["done"], item["stage"], event = now if to == "done" else None, to, {"ev": "stage", "to": to, "by": by}
     else:
         fail(f"unknown change {kind}")
-    item["updated"] = now
-    item["history"] = ([{"at": now, "text": line}] + item["history"])[:HISTORY]
+    # How far it is doesn't count as news: the list, newest first, stays put while the person sorts it.
+    if kind != "stage":
+        item["updated"] = now
+    item["history"] = ([{"at": now, **event}] + item["history"])[:HISTORY]
     return item["id"]
 
 
@@ -121,6 +198,8 @@ def main():
             state = {"last": 0, "items": []}
         except ValueError as e:
             fail(f"{path} is not valid JSON ({e}); nothing was changed")
+        for i in state["items"]:
+            i["stage"] = staged(i)
         if op == "list":
             for i in state["items"]:
                 if args["all"] or not i["done"]:
@@ -131,7 +210,7 @@ def main():
         if done:
             replace(path, json.dumps(state, ensure_ascii=False, indent=1))
             replace(os.path.join(folder, "open"), str(sum(not i["done"] for i in state["items"])))
-    print(json.dumps({"id": done, "items": state["items"]}, ensure_ascii=False) if op == "apply" else done)
+    print(json.dumps({"id": done, "items": state["items"], "labels": state.get("labels", [])}, ensure_ascii=False) if op == "apply" else done)
 
 
 main()
