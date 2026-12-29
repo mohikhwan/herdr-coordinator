@@ -1,38 +1,56 @@
 # herdr-coordinator
 
-Mods for the [Herdr app](https://herdr.dev): one main worker (the COORDINATOR) hands tasks to other agents, and five menus at the top right collect what needs your attention.
+Mods and a layout for the [Herdr app](https://herdr.dev). A main worker (a COORDINATOR) hands tasks to other agents, and seven menus at the top right collect what needs your attention.
 
-**The interface is in Indonesian.** This page keeps the original button names and gives their meaning in English.
+The interface is available in **Indonesian** (the default) and **English**. Choose one with the flag at the right of the bottom row. The screenshots show English. Text you or an agent wrote is never translated.
 
-All names, projects, tickets and accounts in the screenshots are made up.
+All names, projects, tickets, messages and accounts in the screenshots are made up.
 
-![Toolbar with the Inbox, Kanban, Jira, Issues, PR, Changes, Files, Search and Worker buttons](docs/screenshots/toolbar.png)
+![Toolbar with the Inbox, Kanban, Slack, Jira, Sentry, Issues, PR, Changes, Files, Search and Worker buttons](docs/screenshots/toolbar.png)
 
 ## Menus
 
 ### Inbox
 
-A list of things waiting for you: to-dos, replies, reviews and decisions. You can write items yourself, or agents can add them with `inbox.py`. Send an item to a worker, and the worker reports its status on that same item. The Inbox button shows the number of open items.
+A list of things waiting for you: to-dos, replies, reviews and decisions. You can write items yourself, or agents can add them with `inbox.py`. Each item has a status (Todo, In progress, Waiting, Done) and labels that you make yourself. Send an item to a worker, and the worker reports on that same item; only you mark it as done. The Inbox button shows the number of open items.
 
 ![Inbox: a list of items on the left, the selected item with its status, notes and history on the right](docs/screenshots/inbox.png)
 
 ### Kanban and Worker
 
-One card per worker, in the Idle, Research, Developing, Testing, Audit or Complete column. A red card means the worker is waiting for your decision or permission. **+ Tugaskan** (assign) gives a task to Claude Code, Gemini CLI, Codex or Antigravity, in a separate worktree if needed.
+One card per worker, in the Idle, Research, Developing, Testing, Audit or Complete column. A red mark means the worker is waiting for your decision or permission. **+ Assign** gives a task to Claude Code, Gemini CLI, Codex or Antigravity, in a separate worktree if needed.
 
-![Kanban: worker cards in six columns, one of them red because it needs a decision](docs/screenshots/kanban.png)
+![Kanban: worker cards in six columns, filters by coordinator and project, one card red because it needs a decision](docs/screenshots/kanban.png)
 
-The sidebar shows the COORDINATOR and every worker, grouped by project. The **Worker** tab in the right panel holds a worker's report, history, Git state and estimated cost, and it is where you answer a worker's questions.
+The sidebar shows your coordinators and every worker, grouped by project. The **Worker** panel on the right starts with an overview: a greeting, active workers, today's estimated cost, issues and pull requests to review. Below it are your coordinators and everything that waits for you. Opening a worker shows its report, history, Git state and estimated cost.
 
-<img src="docs/screenshots/sidebar-worker.png" alt="Sidebar with the COORDINATOR and workers grouped by project" width="250">
+<img src="docs/screenshots/sidebar-worker.png" alt="Sidebar with two coordinators and their workers grouped by project" width="250"> <img src="docs/screenshots/worker-panel.png" alt="Worker panel with the greeting card, four figures, two coordinators, a permission request and a decision" width="380">
 
-The COORDINATOR is a Claude Code session that follows [`COORDINATOR.md`](mods/workers/COORDINATOR.md). To use your own instructions, put a copy at `~/.config/herdr-app/workers/COORDINATOR.md`. The shipped instructions tell it to answer in Indonesian, and workers are asked to update the board in Indonesian.
+**Permissions and decisions.** When a worker asks for permission, the panel shows the command with **Allow once** and **Refuse**. When it asks for a decision, it shows the options the worker gave. An answer is sent only when you click it. Nothing is approved automatically, there is no "approve all", and the tracker refuses answers from a coordinator. The buttons read the permission prompts of Claude Code and Antigravity; for other agents, or a prompt they don't recognize, use **Open worker** and answer in the terminal.
+
+**Several coordinators.** You can have more than one, each with its own name, icon and agent. A worker belongs to the coordinator that started it and reports only to that one. Only you can add, change or remove coordinators and move workers between them.
+
+A coordinator follows [`COORDINATOR.md`](mods/workers/COORDINATOR.md). To use your own instructions, put a copy at `~/.config/herdr-app/workers/COORDINATOR.md`. The shipped instructions tell it to answer in Indonesian, and workers are asked to update the board in Indonesian, whichever interface language you choose.
+
+**The greeting card** shows a name and the weather only if you fill them in with its gear button.
+
+### Slack
+
+Your DMs, and the threads that mention you, that you follow or that you started, with what is unread and what still needs an answer. Open a conversation in Slack, or send it to the Inbox. This menu only reads: it sends no messages or reactions and marks nothing as read.
+
+![Slack: conversations that need attention on the left, the selected thread on the right](docs/screenshots/slack.png)
 
 ### Jira
 
-Tasks assigned to you, tasks you created and the contents of a board, with search and an overdue marker. Send a task to a worker, or to the Inbox with **Kirim ke Inbox** (send to Inbox). This menu only reads Jira; it never changes anything there.
+Tasks assigned to you, tasks you created and the contents of a board, with search and an overdue marker. Send a task to a worker or to the Inbox. This menu only reads Jira; it never changes anything there.
 
 ![Jira: tasks grouped by status on the left, the selected task on the right](docs/screenshots/jira.png)
+
+### Sentry
+
+Unresolved issues and the ones assigned to you, by project, period and order, with the release and stack trace of the latest event. Send an issue to a worker or to the Inbox. This menu only reads Sentry.
+
+![Sentry: unresolved issues on the left, the selected issue with its events, users and release on the right](docs/screenshots/sentry.png)
 
 ### Issues
 
@@ -46,23 +64,30 @@ Pull requests that wait for your review, are ready to merge, have failing checks
 
 ![Pull Requests: a list of pull requests on the left, the selected one with its merge, check and review state on the right](docs/screenshots/pr.png)
 
+### Top-right buttons
+
+**Settings > Look > Top-right buttons > Customize…** (or **Top-right buttons** in the command palette) turns each button on or off and chooses between icons with names and icons only. Turning a button off keeps that menu's data and connection.
+
+<img src="docs/screenshots/toolbar-settings.png" alt="Top-right buttons: a switch for the button names and one for every button" width="320">
+
 ### Claude and Google AI usage
 
-`claude-usage` and `google-ai-quota` show your remaining quota in the bottom row; click one for details. They are not pictured here.
+`claude-usage` and `google-ai-quota` show your remaining quota in the bottom row; click one for details, or hide them in Settings > Look. They are not pictured here.
 
 ## Requirements
 
-- macOS. The Jira menu uses the Keychain and `/usr/bin/open`; nothing here has been tried on other systems.
+- macOS. The Slack, Jira and Sentry menus use the Keychain and `/usr/bin/open`; nothing here has been tried on other systems.
 - The [Herdr app](https://herdr.dev), with `hc` and `herdr-app` on your PATH.
 - `python3`.
-- [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools), for the toolbar buttons, sidebar and panel. Without it, the five menus still open from the command palette.
+- [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools), for the layout with its toolbar buttons, sidebar and panel. Without it, the menus still open from the command palette.
 - [GitHub CLI](https://cli.github.com) (`gh`), logged in, for Issues and PR.
-- Claude Code for the COORDINATOR. Gemini CLI, Codex and Antigravity (`agy`) are optional.
+- Claude Code, Gemini CLI, Codex or Antigravity (`agy`) for coordinators and workers. A coordinator uses Claude Code unless you choose another agent.
+- Optional: a Slack workspace where you may install an app, a Jira Cloud account, a Sentry account.
 - Git projects under `~/Projects`. To use another location, change `ROOT` in `mods/workers/workers.py`; the sidebar's grouping also uses `~/Projects` (`mods/workers/data.js`).
 
 ## Installation
 
-Back up `~/.config/herdr-app` first. The commands below overwrite mods with the same name.
+Back up `~/.config/herdr-app` first. The commands below overwrite mods with the same name. Coming from v0.1.1 or older? Read [Upgrading](#upgrading-from-v011) first.
 
 **1. Copy the mods.**
 
@@ -70,57 +95,90 @@ Back up `~/.config/herdr-app` first. The commands below overwrite mods with the 
 git clone https://github.com/mohikhwan/herdr-coordinator.git
 cd herdr-coordinator
 cp -R mods shared-ui ~/.config/herdr-app/
-for m in inbox workers jira github-issues github-prs claude-usage google-ai-quota; do
+for m in inbox workers slack jira sentry github-issues github-prs claude-usage google-ai-quota language toolbar-settings; do
   herdr-app check ~/.config/herdr-app/mods/$m
 done
 ```
 
 The menus now open from the command palette, or with a command such as `herdr-app do mod.open --name inbox`.
 
-**2. Apply the Power Tools patches** (toolbar buttons, worker sidebar, Worker panel, bottom row). Do this after step 1, because the layout uses the mods above.
+**2. Apply the Power Tools patches and add the layout.** Install Power Tools first, and do step 1 before this one, because the layout uses the mods above.
 
-The patches were made against Power Tools commit [`25cb4bc`](https://github.com/stefanoginella/herdr-powertools/tree/25cb4bc7103e0bf929b3a4ce1039a84954729401) (December 8, 2026). On newer versions, parts of them fail and need to be adapted by hand. Try them first without changing anything:
+The patches were made against Power Tools commit [`25cb4bc`](https://github.com/stefanoginella/herdr-powertools/tree/25cb4bc7103e0bf929b3a4ce1039a84954729401) (December 8, 2026). **They don't fully apply to newer versions**: parts of both fail there and need to be adapted by hand. Try them first without changing anything:
 
 ```sh
-for p in tabs-names spaces-sidebar layout; do
+for p in tabs-names spaces-sidebar; do
   patch -p1 --dry-run -d ~/.config/herdr-app < patches/$p.patch
 done
 ```
 
-If everything applies, run it again without `--dry-run`, then switch to the layout with `herdr-app do layout.switch --name herdr-powertools`.
+If everything applies, run it again without `--dry-run`. Then add the layout and switch to it:
 
-| Patch | Changes |
+```sh
+cp layouts/herdr-coordinator.json layouts/herdr-coordinator.svg ~/.config/herdr-app/layouts/
+herdr-app do layout.switch --name herdr-coordinator
+```
+
+| File | What it does |
 |---|---|
-| `tabs-names.patch` | Adds the Inbox, Kanban, Jira, Issues, PR and Worker buttons, adds space between buttons, removes the Editor button |
-| `spaces-sidebar.patch` | Lets the Spaces list fold |
-| `layout.patch` | Adds the worker block in the sidebar, the Worker panel and the quotas in the bottom row; removes the usage block from the sidebar and hides the agents list |
+| `patches/tabs-names.patch` | Adds the Inbox, Kanban, Slack, Jira, Sentry, Issues, PR and Worker buttons and their settings, adds space between buttons, removes the Editor button |
+| `patches/spaces-sidebar.patch` | Lets the Spaces list fold, and adds the interface language |
+| `layouts/herdr-coordinator.json` | A layout of its own, based on the Power Tools one: coordinators and workers in the sidebar, the Worker panel, and quotas and language in the bottom row. Your other layouts stay as they are |
 
-**3. Connect Jira** (optional). Open the Jira menu and enter your site URL, email and API token on the connection screen.
+**3. Connect the services you use** (all optional). Each menu has a connection screen; enter the token there, never in a chat with an agent.
+
+- **Slack:** choose **Create the app in Slack…**. It opens Slack with the app from [`manifest.json`](mods/slack/manifest.json) filled in, which has only read permissions. Create it, install it to your workspace, then copy the **User OAuth Token** (`xoxp-…`) from **OAuth & Permissions**. Your workspace may require an admin's approval. Bot tokens and browser session tokens are refused.
+- **Jira:** your site URL, email and an API token.
+- **Sentry:** your organization's address and a personal token with only the `org:read` and `event:read` scopes (Organization: Read, Issue & Event: Read).
+- **GitHub:** run `gh auth login`.
+
+### Upgrading from v0.1.1
+
+The old patches must come off before the new ones go on. In your clone, before step 1:
+
+```sh
+git pull --tags
+for p in tabs-names spaces-sidebar layout; do
+  git show v0.1.1:patches/$p.patch | patch -R -p1 --dry-run -d ~/.config/herdr-app
+done
+```
+
+If everything applies, run the loop again without `--dry-run`, then follow the installation from step 1. This also returns the `herdr-powertools` layout to its original form. Your Inbox, workers and Jira connection are kept.
 
 ## Data and credentials
 
 This repo contains no personal data or tokens. When you use the mods:
 
-- **Jira:** the token is kept in the macOS Keychain. The site, email and account name are kept in `~/.config/herdr-app/jira/connection.json`.
+- **Slack, Jira and Sentry:** the tokens are kept only in the macOS Keychain (`herdr-app-slack`, `herdr-app-jira`, `herdr-app-sentry`). The address and account name, and your email for Jira, are kept in `connection.json` under `~/.config/herdr-app/slack/`, `jira/` and `sentry/`. **Disconnect** on the connection screen removes the token.
+- **Slack messages** are not written to disk, except the excerpt of the last message when you send a conversation to the Inbox. `slack/limits.json` only holds how long Slack asked to wait.
+- **Sentry events** can hold data about your users. The menu leaves out users, requests, headers, cookies, breadcrumbs and local variables, masks what looks personal or secret in the rest, and writes no event to disk. Masking can miss things.
+- **What you send to a worker** goes to that agent's provider, like anything else you type to it.
+- **Weather:** nothing is requested until you search for a city. Then the name you typed and the city's rounded coordinates go to [Open-Meteo](https://open-meteo.com). Your location is never detected.
 - **GitHub:** uses your `gh` login; the mods store no token.
 - **`claude-usage`** reads your Claude Code login token from the Keychain or `~/.claude/.credentials.json` to ask `api.anthropic.com` for your usage. The request is sent from inside the Herdr app, so the token does not appear in your computer's process list.
 - **`google-ai-quota`** runs `agy usage --json`, and reads Antigravity's log and login file to show which account is in use.
-- **Inbox and workers** are stored in `~/.config/herdr-app/inbox/` and `~/.config/herdr-app/workers/`.
-- **Claude workers** may run the tracker's commands (`workers.py`) without asking each time. All other permissions follow your Claude Code settings.
+- **Inbox and workers** are stored in `~/.config/herdr-app/inbox/` and `~/.config/herdr-app/workers/`, with copies of the worker list in `workers/backup/`.
+- **Claude coordinators and workers** may run the tracker's commands (`workers.py`) without asking each time. All other permissions follow your Claude Code settings.
 
-## Changing the shared look
+## Changing the mods
 
-A Herdr mod can't import another mod's files. The style shared by the five menus therefore lives in `shared-ui/` and is copied into each mod:
+A Herdr mod can't import another mod's files. The style and translations shared by the menus therefore live in `shared-ui/` and are copied into each mod. The Indonesian text in the code is the key; each mod's `en.js` holds the English.
 
 ```sh
 python3 shared-ui/sync.py          # copy
-python3 shared-ui/sync.py --check  # only check
+python3 shared-ui/sync.py --check  # only check, also for missing translations
+```
+
+The worker tracker has tests, which use a temporary folder and made-up data:
+
+```sh
+python3 -m unittest discover -s mods/workers/tests
 ```
 
 ## License
 
-[MIT](LICENSE), except for the files in [`patches/`](patches), which remain under the Apache License 2.0.
+[MIT](LICENSE), except for the files in [`patches/`](patches) and [`layouts/herdr-coordinator.json`](layouts/herdr-coordinator.json), which remain under the Apache License 2.0.
 
 ## Credits
 
-The three patches change files from [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools) (Copyright 2026 Stefano Ginella, Apache License 2.0), some of which derive from Herdr. Its license and NOTICE are in [`patches/`](patches) and apply to those patches.
+The patches change files from [Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools) (Copyright 2026 Stefano Ginella, Apache License 2.0), and the layout is a modified copy of its layout; some of them derive from Herdr. The license and NOTICE of Power Tools are in [`patches/`](patches), and [`layouts/NOTICE`](layouts/NOTICE) lists the changes to the layout.
