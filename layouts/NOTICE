@@ -1,0 +1,12 @@
+herdr-coordinator.json is a modified copy of layouts/herdr-powertools.json from Herdr Power Tools
+(https://github.com/stefanoginella/herdr-powertools, commit 25cb4bc, Copyright 2026 Stefano Ginella),
+which is itself a modified copy of the `main` layout of Herdr (https://herdr.dev). Both are licensed
+under the Apache License, Version 2.0, and so is herdr-coordinator.json. The license and the NOTICE of
+Herdr Power Tools are in ../patches/LICENSE-herdr-powertools and ../patches/NOTICE-herdr-powertools.
+
+Changes: the workers' block in the sidebar, a Worker panel, the quotas and the language menu in the
+bottom row, no usage block in the sidebar, the agents list hidden, no back and forward buttons in the
+bottom row (their keys still work), options for the quotas and the top-right buttons, and a title and
+picture of its own.
+
+herdr-coordinator.svg was drawn for this repository and is under its MIT license.

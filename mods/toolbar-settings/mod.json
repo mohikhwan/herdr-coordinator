@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Top-right buttons",
+  "overlay": { "kind": "dialog", "width": 420, "height": 566 },
+  "palette": [
+    { "title": "Tombol kanan atas / Top-right buttons…", "command": "mod.open", "args": { "name": "toolbar-settings" }, "group": "Settings", "words": "setting toolbar menu ikon icon nama names sembunyikan tampilkan hide show inbox kanban slack jira sentry issues pr changes files search buruh worker" }
+  ]
+}
