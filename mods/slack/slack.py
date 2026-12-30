@@ -11,6 +11,7 @@ All commands answer the mod in JSON:
   status, receive, test, disconnect
   overview [--turn N] [--hot D1,D2]   the DMs and the threads that concern the person
   badge    [--turn N] [--hot D1,D2]   only how many of them are unread or wait for an answer
+  dms D1,D2                           these DMs, for a longer list
   thread CHANNEL TS, dm CHANNEL       the messages of one
 """
 import argparse, hmac, html, json, os, re, secrets, socket, subprocess, sys, threading, time
@@ -30,8 +31,9 @@ READS = frozenset({"auth.test", "users.conversations", "users.info", "conversati
 TIMEOUT = 20
 # How much one overview asks for. conversations.* allow about 50 a minute, users.info 100, search 20.
 THREADS, PEOPLE, FOUND = 36, 60, 100
-# DMs: how many of the newest are shown, and how many others are asked each time whether they hold something unread.
+# DMs: how many of the newest one overview reads, and how many others are asked each time whether they hold something unread.
 RECENT, OTHERS = 10, 6
+PAGES = 5  # of the list of DMs, 200 each
 DAYS = 14
 AT_ONCE = 8  # requests side by side, per part
 PATIENCE = 3  # seconds worth waiting for right here when Slack says to slow down
@@ -512,26 +514,32 @@ def root_in(m):
 
 
 def all_dms(slack):
+    """Every DM the person has, and whether there are more than this reads."""
     rows, cursor = [], None
-    for _ in range(5):
+    for _ in range(PAGES):
         d = slack.get("users.conversations", types="im,mpim", exclude_archived="true", limit=200, cursor=cursor)
         rows += [c for c in d.get("channels") or [] if not c.get("is_user_deleted")]
         cursor = (d.get("response_metadata") or {}).get("next_cursor")
         if not cursor:
             break
-    return rows
+    return rows, bool(cursor)
 
 
-def some(rows, hot, busy, turn):
-    """The DMs this run looks at. Slack has no list of the newest or the unread ones: the newest are known by the
-    search (`busy`), the unread by the last run (`hot`), and a few others take turns, `turn` after `turn`, so an
-    old DM with something unread is found too."""
+def ranked(rows, busy):
+    """The DMs, newest first as far as Slack tells without asking about each: by the search, then by its own list."""
     by = {c["id"]: c for c in rows}
     rest = sorted(rows, key=lambda c: (-(c.get("updated") or 0), -(c.get("priority") or 0), -(c.get("created") or 0), c["id"]))
+    return [by[i] for i in dict.fromkeys([*busy, *(c["id"] for c in rest)]) if i in by]
+
+
+def some(rows, hot, turn):
+    """The DMs this run looks at. Slack has no list of the newest or the unread ones: the newest come first
+    in `rows` (see `ranked`), the unread are known by the last run (`hot`), and a few others take turns, `turn` after `turn`, so an
+    old DM with something unread is found too."""
+    by = {c["id"]: c for c in rows}
     lead = [by[i] for i in dict.fromkeys(hot) if i in by][:24]
-    new = [by[i] for i in dict.fromkeys([*busy, *(c["id"] for c in rest)]) if i in by][:RECENT]
-    lead += [c for c in new if c not in lead]
-    rest = [c for c in rest if c not in lead]
+    lead += [c for c in rows[:RECENT] if c not in lead]
+    rest = [c for c in rows if c not in lead]
     at = turn * OTHERS % len(rest) if len(rest) > OTHERS else 0
     return lead + (rest[at:] + rest[:at])[:OTHERS]
 
@@ -550,7 +558,8 @@ def look(slack, c):
 
 
 def dms_of(slack, chosen):
-    out, trouble = [], None
+    """What `look` says of each, the first trouble, and the ids of those with nothing to show."""
+    out, trouble, empty = [], None, []
 
     def one(c):
         try:
@@ -560,12 +569,14 @@ def dms_of(slack, chosen):
                 raise
             return None, e
     with ThreadPoolExecutor(AT_ONCE) as pool:
-        for row, e in pool.map(one, chosen):
-            if row:
+        for c, (row, e) in zip(chosen, pool.map(one, chosen)):
+            if row and row["latest"]:
                 out.append(row)
-            elif e.kind != "gone":
+            elif row or e.kind == "gone":
+                empty.append(c["id"])
+            else:
                 trouble = trouble or e
-    return out, trouble
+    return out, trouble, empty
 
 
 def threads_of(slack, found):
@@ -671,11 +682,12 @@ def overview(team=None, turn=0, hot=(), badge=False):
     # Without this search the DMs come in the order of their list: less exact, nothing missing.
     failed.pop("newest", None)
     busy = [m["channel"]["id"] for m in sorted((m for part in ("newest", "wrote") for m in got.get(part, []) if direct(m) or m["channel"].get("is_mpim")), key=when, reverse=True)]
-    listed = got.get("dms", [])
-    chosen = some(listed, hot, busy, turn)
+    listed, capped = got.get("dms", ([], False))
+    listed = ranked(listed, busy)
+    chosen = some(listed, hot, turn)
     with ThreadPoolExecutor(2) as pool:
         jobs = pool.submit(dms_of, slack, chosen), pool.submit(threads_of, slack, got)
-        (dms, bad), (threads, left, worse) = [job.result() for job in jobs]
+        (dms, bad, empty), (threads, left, worse) = [job.result() for job in jobs]
     if bad:
         failed["dms"] = bad
     if worse:
@@ -687,9 +699,11 @@ def overview(team=None, turn=0, hot=(), badge=False):
     retry = max([e.retry for e in failed.values()] or [0])
     if badge:
         return {"count": count, "hot": waiting, "partial": bool(failed), "retry": retry}
-    # Shown: every unread one, and the newest few.
-    dms = sorted((d for d in dms if d["latest"]), key=lambda d: when(d["latest"]), reverse=True)
-    dms = [d for i, d in enumerate(dms) if d["unread"] or i < RECENT]
+    # `lead`: every unread one, and the newest few. One that was unread the last time is told of too, now that it is read.
+    dms = sorted(dms, key=lambda d: when(d["latest"]), reverse=True)
+    for i, d in enumerate(dms):
+        d["lead"] = bool(d["unread"] or i < RECENT)
+    dms = [d for d in dms if d["lead"] or d["id"] in hot]
     # Names of whoever is on screen first, then of whoever the texts name.
     first = [d["with"] for d in dms] + [author(m) for m in [d["latest"] for d in dms] + [x for t in threads for x in (t["last"], t["root"])]]
     first += [str(t["of"].get("name") or "") for t in threads if t["channel"].startswith("D")]
@@ -700,13 +714,8 @@ def overview(team=None, turn=0, hot=(), badge=False):
     for t in threads:
         if not t["channel"].startswith("D") and t["of"].get("name"):
             names.setdefault(t["channel"], str(t["of"]["name"]))
-    who = lambda m: names.get(author(m)) or calls(m) or author(m) or "?"
-    rows = []
-    for d in dms:
-        m = d["latest"]
-        name = group_name(slack, d["handles"]) if d["group"] else names.get(d["with"]) or d["with"] or "?"
-        rows.append({"id": d["id"], "kind": "group" if d["group"] else "dm", "channel": d["id"], "ts": None, "in": ["dm"], "name": name, "who": who(m), "mine": author(m) == slack.me,
-                     "text": brief(m, names), "root": "", "at": ms(m["ts"]), "replies": None, "unread": d["unread"], "need": False, "url": link(slack, d["id"], m["ts"])})
+    who = teller(names)
+    rows = [dm_row(slack, d, names) for d in dms]
     for t in threads:
         m, root, c = t["last"], t["root"], t["of"]
         kind = "dm" if t["channel"].startswith("D") else "group" if c.get("is_mpim") else "private" if c.get("is_private") else "channel"
@@ -715,7 +724,28 @@ def overview(team=None, turn=0, hot=(), badge=False):
                      "text": brief(m, names), "root": brief(root, names) if root.get("ts") != m.get("ts") and author(root) else "", "starter": who(root) if author(root) else "",
                      "at": ms(m["ts"]), "replies": t["replies"], "unread": t["unread"], "need": t["need"], "url": link(slack, t["channel"], root["ts"], root["ts"])})
     return {"at": int(time.time() * 1000), "rows": rows, "count": count, "left": left, "days": DAYS, "retry": retry,
+            "dms": {"ids": [c["id"] for c in listed], "capped": capped, "empty": empty} if "dms" in got else None,
             "failed": [{"part": part, "text": str(e), "kind": e.kind} for part, e in failed.items()]}
+
+
+def teller(names):
+    return lambda m: names.get(author(m)) or calls(m) or author(m) or "?"
+
+
+def dm_row(slack, d, names):
+    m = d["latest"]
+    name = group_name(slack, d["handles"]) if d["group"] else names.get(d["with"]) or d["with"] or "?"
+    return {"id": d["id"], "kind": "group" if d["group"] else "dm", "channel": d["id"], "ts": None, "in": ["dm"], "name": name, "who": teller(names)(m), "mine": author(m) == slack.me,
+            "text": brief(m, names), "root": "", "at": ms(m["ts"]), "replies": None, "unread": d["unread"], "need": False, "lead": bool(d.get("lead")), "url": link(slack, d["id"], m["ts"])}
+
+
+def dms(team, ids):
+    """Some DMs, for a longer list. What could be read is given also when Slack stops halfway."""
+    slack = client(team)
+    got, bad, empty = dms_of(slack, [{"id": i} for i in dict.fromkeys(ids)])
+    names, worse = people(slack, [*(d["with"] for d in got), *(author(d["latest"]) for d in got), *(i for d in got for i in ids_in(body_of(d["latest"])))])
+    return {"at": int(time.time() * 1000), "rows": [dm_row(slack, d, names) for d in got], "empty": empty,
+            "failed": {"text": str(bad), "kind": bad.kind} if bad else None, "note": str(worse) if worse else ""}
 
 
 def group_name(slack, name):
@@ -727,11 +757,17 @@ def group_name(slack, name):
 
 # --- one conversation ---
 
-def messages(slack, got):
+LONG = 6000  # characters of one message
+
+
+def messages(slack, got, channel, root=None):
+    texts = {}
     ids = [author(m) for m in got]
     names, bad = people(slack, [*reversed(ids), *(i for m in reversed(got) for i in ids_in(body_of(m)))])
-    out = [{"id": m["ts"], "who": names.get(author(m)) or calls(m) or author(m) or "?", "mine": author(m) == slack.me, "at": ms(m["ts"]), "edited": bool(m.get("edited")),
-            "text": plain(body_of(m), names, True)[:6000], "files": files_of(m), "replies": m.get("reply_count") if isinstance(m.get("reply_count"), int) else 0} for m in got]
+    for m in got:
+        texts[m["ts"]] = plain(body_of(m), names, True)
+    out = [{"id": m["ts"], "url": link(slack, channel, m["ts"], root), "cut": len(texts[m["ts"]]) > LONG or len(body_of(m)) > 12000, "who": names.get(author(m)) or calls(m) or author(m) or "?", "mine": author(m) == slack.me, "at": ms(m["ts"]), "edited": bool(m.get("edited")),
+            "text": texts[m["ts"]][:LONG], "files": files_of(m), "replies": m.get("reply_count") if isinstance(m.get("reply_count"), int) else 0} for m in got]
     return out, bad
 
 
@@ -739,7 +775,7 @@ def thread(team, channel, ts):
     slack = client(team)
     got = whole(slack, channel, ts)
     part = got[:1] + got[1:][-80:]
-    rows, bad = messages(slack, part)
+    rows, bad = messages(slack, part, channel, got[0]["ts"] if got else ts)
     count = got[0].get("reply_count") if got else 0
     return {"messages": rows, "skipped": max(0, (count if isinstance(count, int) else len(got) - 1) - (len(part) - 1)), "note": str(bad) if bad else ""}
 
@@ -747,7 +783,7 @@ def thread(team, channel, ts):
 def dm(team, channel):
     slack = client(team)
     d = slack.get("conversations.history", channel=channel, limit=30)
-    rows, bad = messages(slack, sorted((m for m in d.get("messages") or [] if m.get("ts")), key=when))
+    rows, bad = messages(slack, sorted((m for m in d.get("messages") or [] if m.get("ts")), key=when), channel)
     return {"messages": rows, "older": bool(d.get("has_more")), "skipped": 0, "note": str(bad) if bad else ""}
 
 
@@ -781,6 +817,7 @@ def main():
         q = s.add_parser(name)
         q.add_argument("--turn", type=int, default=0)
         q.add_argument("--hot", type=shaped(r"([DGC][A-Z0-9]+(,[DGC][A-Z0-9]+)*)?", "a list looks like D01,D02"), default="")
+    s.add_parser("dms").add_argument("ids", type=shaped(r"[DGC][A-Z0-9]+(,[DGC][A-Z0-9]+){0,15}", "a list looks like D01,D02, 16 at most"))
     channel = shaped(r"[CDG][A-Z0-9]+", "a conversation looks like C0123ABCD")
     q = s.add_parser("thread")
     q.add_argument("channel", type=channel)
@@ -795,7 +832,7 @@ def main():
     r = attempt({
         "status": public, "test": lambda: test(a.team), "disconnect": disconnect,
         "overview": lambda: overview(a.team, max(0, a.turn), hot), "badge": lambda: overview(a.team, max(0, a.turn), hot, True),
-        "thread": lambda: thread(a.team, a.channel, a.ts), "dm": lambda: dm(a.team, a.channel),
+        "dms": lambda: dms(a.team, a.ids.split(",")), "thread": lambda: thread(a.team, a.channel, a.ts), "dm": lambda: dm(a.team, a.channel),
     }[a.do])
     print(json.dumps(r))
     return 1 if r.get("error") else 0

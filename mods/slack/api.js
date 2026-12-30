@@ -26,6 +26,7 @@ export const status = () => ask("status");
 export const test = () => ask("test");
 export const disconnect = () => ask("disconnect");
 export const overview = (turn, hot) => ask("overview", "--turn", turn, `--hot=${hot.join(",")}`);
+export const dms = (ids) => ask("dms", ids.join(","));
 export const talk = (row) => (row.ts ? ask("thread", row.channel, row.ts) : ask("dm", row.channel));
 
 // Tests a token and keeps it when it works. It goes over a loopback socket that only this call
