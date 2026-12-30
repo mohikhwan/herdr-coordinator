@@ -50,8 +50,8 @@ function field(view, key, value = "") {
   return state;
 }
 
-// Agents that wait for a permission. One that only has to trust its folder says so as a decision already.
-const stuck = ({ bosses, workers, others }) => [...workers, ...others, ...bosses].filter((w) => w.live && w.state === "blocked" && w.decision?.kind !== "trust");
+// Agents that wait for a permission.
+const stuck = ({ bosses, workers, others }) => [...workers, ...others, ...bosses].filter((w) => w.live && w.state === "blocked");
 
 // Keeps the prompts current while they are on the screen.
 function watch(view, cx) {
@@ -203,18 +203,20 @@ function decide(view, w, seen, option, cx) {
 // only there the choices that also count for later requests.
 function permit(view, t, w) {
   const seen = ask.asked.get(w.terminal), a = seen?.ask, whole = Boolean(a?.whole), key = `${w.terminal}-${seen?.since}`, idle = !view.busy;
-  const mono = settings().font_family, lasting = whole ? a.options.filter((o) => o.kind === "standing") : [], open = whole && view.more.has(`p-${key}`);
+  const mono = settings().font_family, lasting = whole ? a.options.filter((o) => o.kind === "standing") : [], open = whole && !a.trust && view.more.has(`p-${key}`);
   const why = !seen ? tr("Membaca permintaannya…") : seen.kind === "question" ? tr("Agen ini mengajukan pertanyaan. Jawab di terminalnya.") : a ? tr("Tidak terlihat utuh. Baca dan jawab di terminalnya.") : tr("Bentuknya tidak dikenal. Jawab di terminalnya.");
-  const short = whole ? gist(seen) : brief(plain(seen?.msg), room(7)), visitIt = chip(t, `wp-pg-${w.terminal}`, tr("Buka buruh"), () => visit(w, true));
+  const short = a?.trust ? { text: a.body.join("\n"), cut: false } : whole ? gist(seen) : brief(plain(seen?.msg), room(7)), visitIt = chip(t, `wp-pg-${w.terminal}`, tr("Buka buruh"), () => visit(w, true));
   return wrong(view, t, `p-${w.terminal}`)(waits(t, `wp-p-${key}`, w, badge(tr("Izin"), t.blocked, t.background), seen?.since, !open && short.cut)
+    .when(Boolean(a?.trust), (el) => el.child(div().text_size(12.5).font_medium().child(tr("Percaya folder ini?"))))
     .when(!open && Boolean(short.text), (el) => el.child(div().w_full().text_size(11.5).font_family(mono).child(short.text)))
+    .when(Boolean(a?.trust), (el) => el.child(div().text_size(11.5).text_color(t.muted).child(tr("Agen boleh membaca, mengubah, dan menjalankan file di folder ini. Kalau ditolak, agennya keluar."))))
     .when(open, (el) => el.child(div().text_size(12.5).font_medium().child(a.title))
       .child(v_flex().id(`wp-pb-${key}`).w_full().max_h(240).overflow_y_scrollbar().p(9).rounded(6).border_1().border_color(t.border).bg(t.background).font_family(mono).text_size(11.5).children(a.body.map((l) => div().w_full().flex_none().min_h(15).child(l || " "))))
       .child(div().text_size(12).text_color(t.muted).child(a.question)))
     .when(whole, (el) => el.child(h_flex().flex_wrap().gap(5)
-      .children(a.options.filter((o) => o.kind === "once").map((o) => primary(t, `wp-p-${key}-${o.n}`, tr("Izinkan sekali"), idle, (_e, cx) => decide(view, w, seen, o, cx), o.text).h(24).px(10).text_size(11.5)))
+      .children(a.options.filter((o) => o.kind === "once").map((o) => primary(t, `wp-p-${key}-${o.n}`, a.trust ? tr("Percayai folder") : tr("Izinkan sekali"), idle, (_e, cx) => decide(view, w, seen, o, cx), o.text).h(24).px(10).text_size(11.5)))
       .children(a.options.filter((o) => o.kind === "no").map((o) => chip(t, `wp-p-${key}-${o.n}`, tr("Tolak"), (_e, cx) => decide(view, w, seen, o, cx), { tip: o.text })))
-      .child(unfold(view, t, `wp-pm-${w.terminal}`, `p-${key}`, open)).child(visitIt)))
+      .when(!a?.trust, (el) => el.child(unfold(view, t, `wp-pm-${w.terminal}`, `p-${key}`, open))).child(visitIt)))
     .when(open && lasting.length > 0, (el) => el.child(v_flex().w_full().pt(7).gap(5).border_t(1).border_color(t.border)
       .child(div().text_size(11).text_color(t.working).child(tr("Berlaku juga untuk permintaan berikutnya:")))
       .children(lasting.map((o) => { const sure = view.sure === `${key}-${o.n}`; return h_flex().id(`wp-p-${key}-${o.n}`).w_full().px(9).py(5).rounded(6).border_1().border_color(sure ? t.blocked : t.working).cursor_pointer().hover((s) => s.bg(t.hover)).text_size(11.5).text_color(sure ? t.blocked : t.muted)

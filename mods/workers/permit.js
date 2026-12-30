@@ -16,12 +16,37 @@ const AGENTS = {
 };
 const rule = (line) => /^─{20,}$/.test(line);
 
+// The one asked when an agent starts in a folder it hasn't worked in. It has no numbers: a mark is moved
+// with the arrows and Enter takes the marked one, so `at` says which one that is. The whole screen from
+// its first line on must be this and nothing more. The folder comes first in `body`, as many lines as it takes.
+const TRUST = {
+  "claude-code": { first: /^ Trust this folder\?$/, rest: [/^Files here can run code without asking\. Learn more$/], footer: /^ enter to confirm · esc to cancel$/ },
+  antigravity: { first: /^Accessing workspace:$/, rest: [/^Do you trust the contents of this project\?$/, /^Antigravity CLI requires permission to read, edit, and execute files here\.$/], footer: /^ +↑\/↓ Navigate · enter Confirm$/ },
+};
+function trust(lines, app) {
+  const form = TRUST[app], from = lines.findLastIndex((l) => form.first.test(l));
+  let end = lines.length - 1;
+  if (app === "antigravity" && /^ {8,}\S/.test(lines[end])) end--; // its mode and model, at the right
+  if (from < 0 || !form.footer.test(lines[end])) return null;
+  const parts = [[]];
+  for (const l of lines.slice(from + 1, end)) if (l) parts.at(-1).push(l); else if (parts.at(-1).length) parts.push([]);
+  if (!parts.at(-1).length) parts.pop();
+  const [folder, ...said] = parts, choices = said.pop();
+  if (!choices || said.length !== form.rest.length || !said.every((p, i) => form.rest[i].test(p.map((l) => l.trim()).join(" ")))) return null;
+  const body = folder.map((l) => l.replace(/^ (│ )?/, "")), marks = choices.map((l) => /^ ?[❯>] /.test(l)), texts = choices.map((l) => l.replace(/^ ?[❯>]? +/, ""));
+  if (!/^([/~]|[A-Za-z]:)/.test(body[0]) || marks.filter(Boolean).length !== 1 || [...texts].sort().join("|") !== "No, exit|Yes, I trust this folder") return null;
+  return { title: "Trust this folder?", body, question: said.flat().map((l) => l.trim()).join(" "), options: texts.map((text, i) => ({ n: i + 1, text, kind: text.startsWith("No") ? "no" : "once" })), whole: true, trust: true, at: marks.indexOf(true) + 1 };
+}
+
 // { title, body, question, options: [{ n, text, kind: "once" | "standing" | "no" }], whole }, or null.
 // `whole` false: it is a permission prompt, but not all of it can be seen; it then has no options.
 export function parse(screen, app) {
   const form = AGENTS[app], lines = String(screen ?? "").split("\n").map((l) => l.trimEnd());
   while (lines.length && !lines.at(-1)) lines.pop();
-  if (!form || !lines.length || !form.footer.test(lines.at(-1))) return null;
+  if (!form || !lines.length) return null;
+  const folder = trust(lines, app);
+  if (folder) return folder;
+  if (!form.footer.test(lines.at(-1))) return null;
   // The question and choices are the last things on the screen; a request can't come after them.
   const ask = lines.findLastIndex((l) => form.question.test(l));
   if (ask < 0) return null;

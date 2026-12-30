@@ -1,6 +1,6 @@
 // What the agents that wait for a permission ask, and the person's answer to it.
 //
-// An answer is one key, sent only from a click on a card in the side panel: there is no command, key
+// An answer is one key (or the arrows and Enter, for a prompt without numbers), sent only from a click on a card in the side panel: there is no command, key
 // binding or tracker verb for it, so no agent gets a way to it here. Right before the key goes out the
 // screen is read again, and nothing is sent unless it still shows the very same prompt (permit.js).
 import { hc } from "herdr";
@@ -50,11 +50,21 @@ export async function refresh(terminals) {
 // prompt is still there).
 export async function answer(cx, terminal, seen, option) {
   if (Date.now() - seen.shown < SETTLE) return "early";
-  const now = await look(terminal).catch(() => null);
-  const same = now?.ask?.whole && seen.mark && now.mark === seen.mark ? now.ask.options.find((o) => o.n === option.n && o.text === option.text && o.kind === option.kind) : null;
+  const press = async (...keys) => { const r = await hc(["keys", terminal, ...keys]); if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || "hc keys"); };
+  const again = async () => { const now = await look(terminal).catch(() => null); return now?.ask?.whole && seen.mark && now.mark === seen.mark ? now : null; };
+  let now = await again();
+  const same = now?.ask.options.find((o) => o.n === option.n && o.text === option.text && o.kind === option.kind);
   if (!same) return "changed";
-  const r = await hc(["keys", terminal, String(same.n)]);
-  if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || "hc keys");
+  if (now.ask.trust) {
+    // Enter only goes out once the screen shows the mark on the person's own choice.
+    const steps = same.n - now.ask.at;
+    if (steps) {
+      await press(...Array(Math.abs(steps)).fill(steps > 0 ? "down" : "up"));
+      for (let i = 0; i < 6; i++) { await cx.sleep(150); now = await again(); if (!now || now.ask.at === same.n) break; }
+      if (now?.ask.at !== same.n) return "changed";
+    }
+    await press("enter");
+  } else await press(String(same.n));
   for (let i = 0; i < 8; i++) {
     await cx.sleep(300);
     const s = await json(["get", terminal, "--json"]).catch(() => null);

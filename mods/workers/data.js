@@ -111,7 +111,10 @@ export function roster() {
   });
   const all = (cache.state?.workers ?? []).filter((w) => !w.archived).map((w) => {
     const a = live.get(w.terminal) ?? null;
-    return { ...said(w), of: bosses.find((c) => c.id === w.owner) ?? bosses[0], key: w.id, live: a, there: Boolean(a) || there.has(w.terminal), state: status(a), program: a?.program ?? null, group: group(a?.space ?? w.space, w.repo) };
+    const worker = said(w);
+    // The tracker's note that a folder isn't trusted yet: once the agent asks for it itself, that prompt says it (with its buttons), and once it works it was answered.
+    if (worker.decision?.kind === "trust" && a && status(a) !== "idle") worker.decision = null;
+    return { ...worker, of: bosses.find((c) => c.id === w.owner) ?? bosses[0], key: w.id, live: a, there: Boolean(a) || there.has(w.terminal), state: status(a), program: a?.program ?? null, group: group(a?.space ?? w.space, w.repo) };
   });
   const known = new Set([...all, ...bosses].map((w) => w.terminal));
   const others = [...live.values()].filter((a) => !known.has(a.address)).map((a) => ({

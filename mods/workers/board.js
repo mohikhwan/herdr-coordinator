@@ -1,15 +1,19 @@
-// The Kanban board: one column for each phase.
+// The Kanban: two boards. One of the workers, a column for each phase, and one of the Inbox (inbox-board.js).
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { openOverlay, closeOverlay, props } from "herdr";
-import { cache, roster, selected, span, groupName, PHASES } from "./data.js";
+import { closeOverlay, props, shared, setShared } from "herdr";
+import { cache, roster, span, groupName, PHASES } from "./data.js";
 import { icon, number, owner, pulse, CHROME, waiting, WORDS } from "./parts.js";
 import * as ui from "./modal.js";
 import { visit } from "./side.js";
+import { stages, open as waitingItems } from "./inbox-board.js";
 import { tr } from "./i18n.js";
 
+const TAB = "workers.board"; // in shared state: the tab shown last, "inbox" or "workers"
+
 export function board(view, t) {
-  const { bosses, workers } = roster(), boss = bosses.find((c) => c.id === selected()), several = bosses.length > 1, whose = several && bosses.some((c) => c.id === view.whose) ? view.whose : null, asks = workers.filter((w) => w.decision).length;
+  const inbox = shared(TAB) === "inbox", things = waitingItems();
+  const { bosses, workers } = roster(), several = bosses.length > 1, whose = several && bosses.some((c) => c.id === view.whose) ? view.whose : null, asks = workers.filter((w) => w.decision).length;
   const groups = [...new Set(workers.map((w) => w.project))].sort(), only = groups.includes(view.only) ? view.only : null;
   const list = workers.filter((w) => (!only || w.project === only) && (!whose || w.of.id === whose));
   const close = () => closeOverlay(props()?.overlay ?? "workers");
@@ -29,12 +33,13 @@ export function board(view, t) {
   };
   const known = cache.state !== null;
   return ui.root(t)
-    .child(ui.header(t, { title: "Kanban", sub: tr("{0} buruh · {1} butuh putusan · {2} menunggu izin", workers.length, asks, waiting()), subColor: asks || waiting() ? t.blocked : t.muted,
-      line: cache.error || tr("Klik kartu untuk membuka buruh · Esc tutup"), error: Boolean(cache.error),
-      side: [ui.button(t, "wb-boss", boss.name, () => { close(); visit(boss, true); }, { icon: `mods/workers/icons/${boss.icon}.svg`, tip: boss.live ? tr("Buka {0}", boss.name) : tr("Belum berjalan") }),
-        ui.button(t, "wb-new", tr("+ Tugaskan"), () => { close(); openOverlay({ mod: "workers", kind: "dialog", width: 700, height: 620, props: { role: "new" } }); }, { look: "main" }),
+    .child(ui.header(t, { title: "Kanban", sub: inbox ? (things ? tr("{0} hal menunggu ditanggapi", things) : things === 0 ? tr("Tidak ada yang menunggu") : "") : tr("{0} buruh · {1} butuh putusan · {2} menunggu izin", workers.length, asks, waiting()), subColor: !inbox && (asks || waiting()) ? t.blocked : t.muted,
+      line: inbox ? tr("Seret kartu ke kolom lain untuk mengubah statusnya · klik kartu untuk membukanya di Inbox · Esc tutup") : cache.error || tr("Klik kartu untuk membuka buruh · Esc tutup"), error: !inbox && Boolean(cache.error),
+      side: [...[["inbox", "Inbox", things, "mods/inbox/inbox.svg"], ["workers", tr("Buruh"), known ? workers.length : null, "mods/workers/worker.svg"]].map(([id, label, count, icon]) => ui.chip(t, `wb-t-${id}`, label, inbox === (id === "inbox"), () => setShared(TAB, id), { icon, count: count ?? undefined })),
         ui.corner([ui.icon(t, "wb-close", CHROME("x"), tr("Tutup (Esc)"), close)])] }))
-    .when(groups.length > 1 || several, (el) => el.child(ui.filters(t).when(several, (el) => el.child(ui.wrap([null, ...bosses].map((c) => ui.chip(t, `wb-c-${c?.id}`, c?.name ?? tr("Semua mandor"), whose === (c?.id ?? null), () => { view.whose = c?.id ?? null; }, { max: 220, ...(c ? { icon: `mods/workers/icons/${c.icon}.svg` } : {}) }))))).when(groups.length > 1, (el) => el.child(ui.wrap([null, ...groups].map((g) => ui.chip(t, `wb-p-${g}`, g ?? tr("Semua project"), only === g, () => { view.only = g; })))))))
-    .when(!known || !workers.length, (el) => el.child(div().flex_none().px(12).pt(12).child(known ? ui.none(t, tr("Belum ada buruh.")) : ui.loading(t, tr("Membuka papan…")))))
-    .child(h_flex().flex_1().min_h(0).items_stretch().p(12).gap(10).children(PHASES.map(column)));
+    .when(!inbox && (several || groups.length > 1), (el) => el.child(ui.filters(t)
+      .when(several, (el) => el.child(ui.wrap([null, ...bosses].map((c) => ui.chip(t, `wb-c-${c?.id}`, c?.name ?? tr("Semua mandor"), whose === (c?.id ?? null), () => { view.whose = c?.id ?? null; }, { max: 220, ...(c ? { icon: `mods/workers/icons/${c.icon}.svg` } : {}) }))))).when(groups.length > 1, (el) => el.child(ui.wrap([null, ...groups].map((g) => ui.chip(t, `wb-p-${g}`, g ?? tr("Semua project"), only === g, () => { view.only = g; })))))))
+    .when(inbox, (el) => el.child(stages(view, t, close)))
+    .when(!inbox && (!known || !workers.length), (el) => el.child(div().flex_none().px(12).pt(12).child(known ? ui.none(t, tr("Belum ada buruh.")) : ui.loading(t, tr("Membuka papan…")))))
+    .when(!inbox, (el) => el.child(h_flex().flex_1().min_h(0).items_stretch().p(12).gap(10).children(PHASES.map(column))));
 }

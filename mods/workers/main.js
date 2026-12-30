@@ -10,6 +10,7 @@ import { props, theme, window, checking } from "herdr";
 import { follow } from "./data.js";
 import { side, announce } from "./side.js";
 import { board } from "./board.js";
+import * as inbox from "./inbox-board.js";
 import * as form from "./compose.js";
 import * as crew from "./boss.js";
 import * as worker from "./panel.js";
@@ -20,6 +21,7 @@ export default class Workers extends View {
     this.role = props()?.role ?? "board";
     if (this.role === "panel") worker.setup(this, cx);
     if (checking()) return;
+    if (this.role === "board") inbox.setup(this, cx);
     if (this.role === "new") form.setup(this, cx);
     if (this.role === "boss") crew.setup(this, cx);
     if (this.role === "panel") overview.setup(this, cx);

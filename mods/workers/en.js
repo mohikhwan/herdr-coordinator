@@ -1,6 +1,5 @@
 // English for the Indonesian texts of this folder (see i18n.js). Between the braces: plain JSON, sync.py reads it.
 export default {
-  "+ Tugaskan": "+ Assign",
   "01 Laporan terakhir": "01 Last report",
   "01 Token & biaya": "01 Tokens & cost",
   "04 Brief buruh": "04 Worker's brief",
@@ -24,7 +23,6 @@ export default {
   "Belum ada laporan.": "No report yet.",
   "Belum ada.": "None yet.",
   "Belum ada. Tulis tugasnya di bawah, sebutkan project dan agent-nya.": "None yet. Write the task below, naming the project and the agent.",
-  "Belum berjalan": "Not running yet",
   "Bentuknya tidak dikenal. Jawab di terminalnya.": "This kind of request isn't known. Answer it in its terminal.",
   "Berawan": "Cloudy",
   "Berlaku juga untuk permintaan berikutnya:": "Also counts for later requests:",
@@ -35,7 +33,6 @@ export default {
   "Buat dan buka": "Create and open",
   "Buka semua grup": "Unfold all groups",
   "Buka terminal {0}": "Open {0}'s terminal",
-  "Buka {0}": "Open {0}",
   "Buruh": "Workers",
   "Buruh aktif dari semua buruhnya": "Active workers out of all its workers",
   "Buruh milik {0}": "A worker of {0}",
@@ -50,7 +47,6 @@ export default {
   "Commit terakhir": "Last commit",
   "Detail": "Details",
   "Dibuat": "Created",
-  "Dikirim ke {0}": "Sent to {0}",
   "Folder ini bukan repo Git.": "This folder is not a Git repo.",
   "Folder tidak terbuka": "The folder could not be opened",
   "Grup": "Group",
@@ -253,5 +249,14 @@ export default {
   "{0} · update {1} lalu": "{0} · updated {1} ago",
   "{0} · {1} lalu": "{0} · {1} ago",
   "{0}/{1} buruh": "{0}/{1} workers",
-  "≈{0} (harga API)": "≈{0} (API prices)"
+  "≈{0} (harga API)": "≈{0} (API prices)",
+  "Seret kartu ke kolom lain untuk mengubah statusnya · klik kartu untuk membukanya di Inbox · Esc tutup": "Drag a card to another column to change its status · click a card to open it in the Inbox · Esc close",
+  "Tidak tersimpan: {0}": "Not saved: {0}",
+  "Status {0} tidak berubah": "The status of {0} did not change",
+  "Klik untuk membuka di Inbox · seret untuk mengubah status": "Click to open in the Inbox · drag to change the status",
+  "Lepas di sini: {0}": "Drop here: {0}",
+  "Tidak ada item.": "No items.",
+  "Percaya folder ini?": "Trust this folder?",
+  "Percayai folder": "Trust folder",
+  "Agen boleh membaca, mengubah, dan menjalankan file di folder ini. Kalau ditolak, agennya keluar.": "The agent may read, change and run files in this folder. If refused, the agent quits."
 };
