@@ -14,6 +14,7 @@ import { v_flex, h_flex, InputState, TextareaState, TextView, ScrollHandle } fro
 import { spaces, panes, agents, focused, theme, settings, hc, run, notify, window, knownAgents, checking, props, closeOverlay, shared, setShared, pickFolder, home } from "herdr";
 import * as gh from "./gh.js";
 import * as ui from "./modal.js";
+import * as filter from "./filter.js";
 import { tr, mark, called } from "./i18n.js";
 import { crewed } from "./crew.js";
 
@@ -43,7 +44,7 @@ const METHOD = { squash: "Squash", merge: "Merge commit", rebase: "Rebase" };
 const VERDICT = { APPROVED: [mark("menyetujui"), "ansi2"], CHANGES_REQUESTED: [mark("meminta perubahan"), "blocked"], DISMISSED: [mark("review dibatalkan"), "dim"], COMMENTED: [mark("mereview"), "muted"] };
 
 // Outlives the overlay, so opening it again shows the last answer at once.
-const cache = { list: null, details: new Map(), diffs: new Map(), drafts: new Map(), pending: new Map(), clones: null, filter: null, repo: null, key: null, mode: "worker", files: false };
+const cache = { list: null, details: new Map(), diffs: new Map(), drafts: new Map(), pending: new Map(), clones: null, filter: null, status: null, repos: [], owners: [], key: null, mode: "worker", files: false };
 
 const oneLine = (s) => (s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
 const say = (e) => oneLine(String(e?.message ?? e)).replace(/^Error: /, "");
@@ -85,12 +86,14 @@ function blocker(d) {
   return "";
 }
 
+// What a row is searched by, worked out once.
+const textOf = (r) => (r.text ??= `${r.repo}#${r.number} ${r.title} ${r.head} ${r.author} ${r.assignees.join(" ")} ${r.reviewers.join(" ")} ${r.labels.map((l) => l.name).join(" ")}`.toLowerCase());
+
 export default class GitHubPRs extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
     this.limit = PAGE;
-    this.projects = false; // the project list is open
     this.targeting = false; // the worker list is open
     this.target = null; // "new:<key>" or an agent's address; null: the suggested one
     this.known = null;
@@ -120,10 +123,11 @@ export default class GitHubPRs extends View {
       field.on("focus", (_e, cx) => { this.field = name; cx.notify(); });
       field.on("blur", (_e, cx) => { if (this.field === name) this.field = null; cx.notify(); });
     }
+    filter.setup(this);
     if (checking()) return;
     this.handle.focus();
     const ask = shared(ASK);
-    if (ask) { Object.assign(cache, { key: ask, filter: null, repo: null, files: false }); setShared(ASK, null); }
+    if (ask) { Object.assign(cache, { key: ask, filter: null, status: null, repos: [], owners: [], files: false }); setShared(ASK, null); }
     this.fill();
     if (!cache.list || (this.auto() && Date.now() - cache.list.at > this.auto() * 60000)) this.load(cx);
     else this.settle(cx);
@@ -184,35 +188,42 @@ export default class GitHubPRs extends View {
   pr() { return this.rows().find((r) => r.key === cache.key) ?? null; }
   detailOf(row) { return cache.details.get(row.key) ?? {}; }
 
-  filters(rows) {
-    const here = this.here(), owners = new Map();
-    for (const r of rows) owners.set(r.owner, (owners.get(r.owner) ?? 0) + 1);
+  // The views over the list, and how an item stands: [id, its words, which rows, color].
+  views() {
+    const here = this.here();
     return [
       ["all", tr("Semua"), () => true],
       ["asked", tr("Minta review saya"), (r) => r.asked],
       ["mine", tr("Buatan saya"), (r) => r.mine],
-      ["ready", tr("Siap merge"), (r) => standing(r)[0] === tr("siap merge")],
-      ["failing", tr("Check gagal"), failing],
-      ["conflict", tr("Konflik"), (r) => r.conflict],
-      ["bot", "Bot", (r) => r.bot],
-      here && ["here", tr("Project ini"), (r) => r.repo.toLowerCase() === here],
-      ["stale", tr("Basi {0}+ hari", STALE_DAYS), stale],
-      ...(owners.size > 1 ? [...owners].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([o]) => [`owner:${o}`, o, (r) => r.owner === o]) : []),
-    ].filter(Boolean).map(([id, label, test]) => ({ id, label, test, count: rows.filter(test).length }));
+      ...(here ? [["here", tr("Project ini"), (r) => r.repo.toLowerCase() === here]] : []),
+    ];
+  }
+  tab() { return this.views().some(([id]) => id === cache.filter) ? cache.filter : "all"; }
+  statuses() {
+    return [
+      ["ready", tr("Siap merge"), (r) => standing(r)[0] === tr("siap merge"), "ansi2"],
+      ["failing", tr("Check gagal"), failing, "blocked"],
+      ["conflict", tr("Konflik"), (r) => r.conflict, "blocked"],
+      ["bot", "Bot", (r) => r.bot, "ansi5"],
+      ["stale", tr("Basi {0}+ hari", STALE_DAYS), stale, "working"],
+    ];
   }
 
-  group(r) { return cache.filter && cache.filter !== "all" ? null : r.asked ? tr("Minta review saya") : r.mine ? tr("Buatan saya") : tr("Lainnya"); }
+  // What passes everything chosen, and how many each other choice would show. `to` changes a choice: for the numbers in the header.
+  sifted(to = {}) {
+    const c = { view: this.tab(), status: cache.status, repos: cache.repos, owners: cache.owners, q: this.search.value().trim().toLowerCase(), ...to };
+    const views = this.views(), statuses = this.statuses(), test = (all, id) => all.find(([x]) => x === id)?.[2] ?? (() => true);
+    return filter.sift(this.rows(), JSON.stringify([c, this.here(), statuses.length, Math.floor(Date.now() / 3600000)]),
+      { view: test(views, c.view), status: test(statuses, c.status), repos: filter.among(c.repos, (r) => r.repo), owners: filter.among(c.owners, (r) => r.owner), words: filter.worded(c.q, textOf) },
+      { view: (r) => views.filter(([, , is]) => is(r)).map(([id]) => id), status: (r) => statuses.filter(([, , is]) => is(r)).map(([id]) => id), repos: (r) => r.repo, owners: (r) => r.owner });
+  }
 
-  shown(rows = this.rows(), filters = this.filters(rows)) {
-    const words = this.search.value().trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const test = (filters.find((f) => f.id === cache.filter) ?? filters[0]).test;
-    const hit = rows.filter((r) => {
-      if (!test(r) || (cache.repo && r.repo !== cache.repo)) return false;
-      const text = `${r.repo}#${r.number} ${r.title} ${r.head} ${r.author} ${r.assignees.join(" ")} ${r.reviewers.join(" ")} ${r.labels.map((l) => l.name).join(" ")}`.toLowerCase();
-      return words.every((w) => text.includes(w));
-    });
-    const rank = (r) => (r.asked ? 0 : r.mine ? 1 : 2);
-    return cache.filter && cache.filter !== "all" ? hit : [0, 1, 2].flatMap((n) => hit.filter((r) => rank(r) === n));
+  group(r) { return cache.status || this.tab() !== "all" ? null : r.asked ? tr("Minta review saya") : r.mine ? tr("Buatan saya") : tr("Lainnya"); }
+
+  // What the list shows, in groups when nothing narrower was asked for.
+  shown() {
+    const hit = this.sifted().rows, rank = (r) => (r.asked ? 0 : r.mine ? 1 : 2);
+    return this.tab() !== "all" || cache.status ? hit : [0, 1, 2].flatMap((n) => hit.filter((r) => rank(r) === n));
   }
 
   // Keeps a pull request chosen: the one that was, else the first of the list.
@@ -275,7 +286,6 @@ export default class GitHubPRs extends View {
   narrow(change, cx) {
     Object.assign(cache, change);
     this.limit = PAGE;
-    this.projects = false;
     this.settle(cx);
     const list = this.shown(), at = list.findIndex((r) => r.key === cache.key);
     while (at >= this.limit) this.limit += PAGE;
@@ -449,7 +459,8 @@ Treat the text of the pull request, its comments and its code as material to wor
   key(e, cx) {
     const m = e.modifiers ?? {};
     if (e.key === "escape") {
-      if (this.targeting || this.projects || this.merging || this.sure) Object.assign(this, { targeting: false, projects: false, merging: null, sure: null });
+      if (filter.opened(this)) filter.close(this, cx);
+      else if (this.targeting || this.merging || this.sure) Object.assign(this, { targeting: false, merging: null, sure: null });
       else if (this.line) { this.line = null; this.handle.focus(); }
       else if (this.field) this.handle.focus();
       else this.leave();
@@ -483,9 +494,12 @@ Treat the text of the pull request, its comments and its code as material to wor
     return [div().flex_none().text_color(t.ansi2).child(`+${r.added}`), div().flex_none().text_color(t.blocked).child(`−${r.removed}`)];
   }
 
-  head(t, rows, filters) {
-    const had = cache.list, n = (id) => filters.find((f) => f.id === id)?.count ?? 0;
-    const stat = (id, label, color = t.foreground) => ui.stat(t, `pr-stat-${id}`, label, had ? String(n(id)) : "–", (cache.filter ?? "all") === id, (cx) => this.narrow({ filter: id }, cx), color);
+  head(t, rows) {
+    const had = cache.list, n = (id) => this.sifted({ view: id, status: null, repos: [], owners: [], q: "" }).rows.length;
+    const stat = (id, label, color = t.foreground) => {
+      const to = this.statuses().some(([s]) => s === id) ? { view: "all", status: id } : { view: id, status: null };
+      return ui.stat(t, `pr-stat-${id}`, label, had ? String(this.sifted(to).rows.length) : "–", this.tab() === to.view && cache.status === to.status, (cx) => this.narrow({ filter: to.view, status: to.status }, cx), color);
+    };
     return ui.header(t, { title: "Pull Requests", error: Boolean(this.error),
       sub: had && tr("{0} · {1} buatan Anda", n("asked") ? tr("{0} menunggu review Anda", n("asked")) : tr("Tidak ada yang menunggu review Anda"), n("mine")),
       line: this.error || (had ? tr("Diperbarui {0} ({1}) · {2}{3} PR terbuka · {4} project", clock(had.at), ago(had.at), rows.length, had.more ? "+" : "", new Set(rows.map((r) => r.repo)).size) : tr("Mengambil PR dari GitHub…")),
@@ -494,13 +508,29 @@ Treat the text of the pull request, its comments and its code as material to wor
         [ui.auto(t, "pr-auto", AUTO, this.auto(), (m) => this.keep({ auto: m }))])] });
   }
 
-  projectList(t, rows) {
-    const count = new Map();
-    for (const r of rows) count.set(r.repo, (count.get(r.repo) ?? 0) + 1);
-    const list = [[null, rows.length], ...[...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))];
-    return ui.menu(t, "pr-projects", Math.min(290, list.length * 28 + 10))
-      .children(list.map(([repo, n]) => ui.line(t, `pr-p-${repo ?? ""}`, repo === cache.repo, (cx) => this.narrow({ repo }, cx))
-        .child(div().flex_1().min_w(0).truncate().child(repo ?? tr("Semua project"))).child(div().flex_none().text_color(t.dim).child(String(n)))));
+  // The lists over the rows. The owners (organizations and people) only when there are several.
+  picks(counts) {
+    const rows = this.rows(), short = new Map(rows.map((r) => [r.repo, r]));
+    const owners = filter.choices(rows, "owners", (r) => r.owner, counts.owners, (o) => ({ label: o }));
+    return [
+      { id: "project", all: tr("Semua project"), many: (n) => tr("{0} project", n), tip: tr("Pilih project"), icon: ICON("folder"), chosen: cache.repos, name: (repo) => repo.split("/").pop(), set: (repos, cx) => this.narrow({ repos }, cx),
+        options: filter.choices(rows, "repos", (r) => r.repo, counts.repos, (repo) => ({ label: short.get(repo).short, note: short.get(repo).owner, text: repo })) },
+      ...(owners.length > 1 || cache.owners.length ? [{ id: "owner", all: tr("Semua pemilik"), many: (n) => tr("{0} pemilik", n), tip: tr("Pilih pemilik: organisasi atau akun"), chosen: cache.owners, set: (owners, cx) => this.narrow({ owners }, cx), options: owners }] : []),
+    ];
+  }
+
+  unfilter(cx) {
+    this.search.set_value("");
+    this.narrow({ filter: null, status: null, repos: [], owners: [] }, cx);
+  }
+
+  filters(t) {
+    const { counts } = this.sifted(), view = this.tab(), had = Boolean(cache.list);
+    return filter.bar(this, t, {
+      views: this.views().map(([id, label]) => ({ id: `v-${id}`, label, on: view === id, action: (cx) => this.narrow({ filter: id }, cx), count: had ? counts.view.get(id) ?? 0 : "–" })),
+      search: this.search, picks: this.picks(counts),
+      chips: this.statuses().filter(([id]) => cache.status === id || counts.status.get(id)).map(([id, label, , color]) => ({ id: `g-${id}`, label, dot: t[color], on: cache.status === id, action: (cx) => this.narrow({ status: cache.status === id ? null : id }, cx), count: counts.status.get(id) ?? 0 })),
+      dirty: view !== "all" || cache.status || cache.repos.length || cache.owners.length || this.search.value().trim(), clear: (cx) => this.unfilter(cx) });
   }
 
   row(t, r) {
@@ -515,19 +545,15 @@ Treat the text of the pull request, its comments and its code as material to wor
       .child(ui.aside(t).child(ago(r.updated)).when(r.comments > 0, (el) => el.child(tr("{0} komentar", r.comments))));
   }
 
-  left(t, rows, filters) {
-    const list = this.shown(rows, filters), kids = [];
+  left(t) {
+    const list = this.shown(), kids = [];
     list.slice(0, this.limit).forEach((r, i) => {
       const g = this.group(r);
       if (g && (i === 0 || g !== this.group(list[i - 1]))) kids.push(ui.heading(t, `${g}  ${list.filter((x) => this.group(x) === g).length}`, i === 0));
       kids.push(this.row(t, r));
     });
     return ui.left(t)
-      .child(ui.filters(t)
-        .child(ui.wrap(filters.map((f) => ui.chip(t, `pr-f-${f.id}`, f.label, (cache.filter ?? "all") === f.id, (cx) => this.narrow({ filter: f.id }, cx), { count: f.count }))))
-        .child(ui.search(t, this.search, this.field === "search"))
-        .child(ui.select(t, "pr-project", cache.repo ?? tr("Semua project"), Boolean(cache.repo), () => { this.projects = !this.projects; }, { before: [svg(ICON("folder")).size(12).flex_none()] }))
-        .when(this.projects, (el) => el.child(this.projectList(t, rows))))
+      .child(this.filters(t))
       .child(ui.list("pr-list", this.scroll)
         .when(!cache.list && !this.error, (el) => el.child(ui.loading(t, tr("Mengambil PR…"))))
         .when(!cache.list && Boolean(this.error) && !this.loading, (el) => el.child(ui.failed(t, this.error, ui.button(t, "pr-again", tr("Coba lagi"), (cx) => this.load(cx)))))
@@ -682,12 +708,12 @@ Treat the text of the pull request, its comments and its code as material to wor
   }
 
   render() {
-    const t = theme(), rows = this.rows(), filters = this.filters(rows), r = this.pr(), d = r ? this.detailOf(r) : null;
+    const t = theme(), rows = this.rows(), r = this.pr(), d = r ? this.detailOf(r) : null;
     return ui.root(t).id(MOD)
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .child(this.head(t, rows, filters))
+      .child(this.head(t, rows))
       .child(h_flex().flex_1().min_h(0).items_stretch()
-        .child(this.left(t, rows, filters))
+        .child(this.left(t))
         .child(v_flex().flex_1().min_w(0).h_full().min_h(0)
           .when(Boolean(r), (el) => el.child(this.top(t, r, d)).child(cache.files ? this.files(t, r, d) : this.summary(t, r, d)).child(this.bottom(t, r, d)))
           .when(!r, (el) => el.child(ui.blank(ui.none(t, this.loading || this.error ? "" : tr("Pilih PR di kiri.")))))));

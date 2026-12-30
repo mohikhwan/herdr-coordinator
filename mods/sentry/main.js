@@ -1,5 +1,5 @@
 // Sentry over the whole window: the unresolved issues of an organization, all of them or those
-// assigned to the person, in every project or one. The list is on the left, the issue with its
+// assigned to the person, in every project or some. The list is on the left, the issue with its
 // latest stack trace on the right, and under it a box that hands it to a worker agent.
 //
 // An issue can also go to the Inbox as a todo, without a worker.
@@ -12,6 +12,7 @@ import { v_flex, h_flex, InputState, TextareaState, ScrollHandle } from "gpui-ba
 import { spaces, panes, agents, theme, settings, hc, run, notify, window, knownAgents, checking, props, closeOverlay, shared, setShared, pickFolder, home, appHome } from "herdr";
 import * as sentry from "./api.js";
 import * as ui from "./modal.js";
+import * as filter from "./filter.js";
 import * as inbox from "./inbox-item.js";
 import { tr, mark, called } from "./i18n.js";
 import { crewed } from "./crew.js";
@@ -22,11 +23,10 @@ const ICON = (name) => `mods/${MOD}/${name}.svg`;
 const TOKENS = "/settings/account/api/auth-tokens/";
 // Rows drawn at a time: each is built again on every draw, and a draw that takes too long is stopped.
 const PAGE = 40;
-const PROJECTS = 60;
 const FRAMES = 12;
 const AUTO = [[5, "5m"], [10, "10m"], [15, "15m"], [30, "30m"], [0, "off"]];
-// Kept in shared state: { auto, view, sort, period, project: {at, id, slug, name}, folders: {project: folder},
-// sent: {issue: {to, at}} }. Never anything an event says.
+// Kept in shared state: { auto, view, sort, period, projects: [{at, id, slug, name}], folders: {project: folder},
+// sent: {issue: {to, at}} }; before there could be several projects, one was in `project`. Never anything an event says.
 const STORE = "sentry.kept";
 const PRESETS = [
   [mark("Perbaiki"), "Cari akar masalah error ini, perbaiki, dan tambahkan test yang membuktikannya. Jalankan pengecekan yang relevan, lalu ringkas penyebab dan perubahannya. Jangan commit atau push."],
@@ -76,7 +76,6 @@ export default class Sentry extends View {
     this.scroll = ScrollHandle.new();
     this.page = 0;
     this.loading = new Set(); // the lists being read
-    this.menu = null; // the filter list that is open: "project", "sort" or "period"
     this.targeting = false; // the worker list is open
     this.target = null; // "new:<key>" or an agent's address; null: the suggested one
     this.known = null;
@@ -87,9 +86,7 @@ export default class Sentry extends View {
     this.search = InputState.new({ placeholder: tr("Cari judul, lokasi, ID…  ( / )   ↩ cari di Sentry") });
     this.search.on("change", (_e, cx) => { this.page = 0; if (!this.search.value().trim() && cache.query) this.ask("", cx); cx.notify(); });
     this.search.on("submit", (_e, cx) => { this.ask(this.search.value().trim(), cx); cx.notify(); });
-    this.find = InputState.new({ placeholder: tr("Cari project…  (↩ cari di Sentry)") });
-    this.find.on("change", (_e, cx) => cx.notify());
-    this.find.on("submit", (_e, cx) => this.loadProjects(cx, this.find.value().trim()));
+    filter.setup(this, { project: tr("Cari project…  (↩ cari di Sentry)") });
     this.site = InputState.new({ placeholder: "https://sentry.io" });
     this.org = InputState.new({ placeholder: tr("slug, misalnya acme dari https://acme.sentry.io") });
     this.token = InputState.new({ placeholder: tr("Tempel auth token di sini") });
@@ -103,7 +100,7 @@ export default class Sentry extends View {
       this[name].on("change", (_e, cx) => { this.link.error = ""; cx.notify(); });
       this[name].on("submit", (_e, cx) => { this.connect(cx); cx.notify(); });
     }
-    for (const name of ["search", "find", "site", "org", "token", "text"]) {
+    for (const name of ["search", "site", "org", "token", "text"]) {
       this[name].on("focus", (_e, cx) => { this.field = name; cx.notify(); });
       this[name].on("blur", (_e, cx) => { if (this.field === name) this.field = null; cx.notify(); });
     }
@@ -148,7 +145,7 @@ export default class Sentry extends View {
   reset() {
     Object.assign(cache, fresh(), { epoch: cache.epoch + 1, query: "", group: null, key: null });
     this.loading.clear();
-    this.menu = null;
+    this.filter.open = null;
     this.targeting = false;
     this.target = null;
     this.text.set_value("");
@@ -204,9 +201,9 @@ export default class Sentry extends View {
   now() {
     const k = this.kept();
     return { view: VIEWS[k.view] ? k.view : "all", sort: SORTS[k.sort] ? k.sort : cache.status?.host === "sentry.io" ? "recommended" : "date",
-      period: PERIODS[k.period] ? k.period : "14d", project: k.project?.at === this.here() ? k.project : null };
+      period: PERIODS[k.period] ? k.period : "14d", projects: (k.projects ?? [k.project]).filter((p) => p?.at === this.here()) };
   }
-  id(view, n = this.now()) { return JSON.stringify([view ?? n.view, n.project?.id ?? 0, n.sort, n.period, cache.query]); }
+  id(view, n = this.now()) { return JSON.stringify([view ?? n.view, n.projects.map((p) => p.id).sort().join() || 0, n.sort, n.period, cache.query]); }
   list(view) { return cache.lists[this.id(view)] ?? null; }
   rows() { return this.list()?.rows ?? []; }
 
@@ -225,7 +222,7 @@ export default class Sentry extends View {
     const n = this.now(), id = this.id(view, n), had = cache.lists[id], epoch = cache.epoch;
     if (this.loading.has(id) || (more && !had?.next)) return;
     this.loading.add(id);
-    const asked = sentry.issues(view, { project: n.project?.id, sort: n.sort, period: n.period, query: cache.query }, more ? had.next : null);
+    const asked = sentry.issues(view, { projects: n.projects.map((p) => p.id), sort: n.sort, period: n.period, query: cache.query }, more ? had.next : null);
     cx.spawn(async (cx) => {
       let got, error = null;
       try { got = await asked; } catch (e) { error = { text: say(e), kind: e?.kind }; }
@@ -255,33 +252,21 @@ export default class Sentry extends View {
     });
   }
 
-  open(menu, cx) {
-    this.menu = this.menu === menu ? null : menu;
-    if (this.menu !== "project") return;
-    this.find.set_value("");
-    this.find.focus();
+  openProjects(cx) {
     if (!cache.projects || cache.projects.error || cache.projects.name) this.loadProjects(cx);
   }
 
-  // What the list shows, in Sentry's order. Kept until the issues, the search or the filter change.
-  sorted() {
-    const l = this.list(), typed = this.search.value().trim(), q = typed === cache.query ? "" : typed.toLowerCase(), key = `${cache.group}|${q}`;
-    if (!l) return [];
-    if (l.memo?.key === key && l.memo.of === l.rows) return l.memo.rows;
-    const words = q.split(/\s+/).filter(Boolean);
-    l.memo = { key, of: l.rows, rows: l.rows.filter((r) => (!cache.group || r.level === cache.group || r.substatus === cache.group) && words.every((w) => r.text.includes(w))) };
-    return l.memo.rows;
+  // A list narrowed by the search field and a level or state, and how many each of those has.
+  narrowed(l, group = cache.group) {
+    const typed = this.search.value().trim(), q = typed === cache.query ? "" : typed.toLowerCase();
+    return filter.sift(l.rows, `${group}|${q}`, { group: (r) => !group || r.level === group || r.substatus === group, words: filter.worded(q, (r) => r.text) }, { group: (r) => [r.level, r.substatus] });
   }
-  shown() { return this.sorted(); }
+  shown() { const l = this.list(); return l ? this.narrowed(l).rows : []; }
 
-  // How many of what was read have each level, and are new, back or growing.
-  summary(l) {
-    if (l && l.sum?.of !== l.rows) {
-      const n = new Map();
-      for (const r of l.rows) for (const g of [r.level, r.substatus]) n.set(g, (n.get(g) ?? 0) + 1);
-      l.sum = { of: l.rows, groups: [...Object.keys(STATES), ...LEVELS].filter((g) => n.has(g)).map((g) => [g, n.get(g)]) };
-    }
-    return l?.sum?.groups ?? [];
+  // The number of a list: all that Sentry has while nothing here narrows what was read of it.
+  size(view, group = cache.group) {
+    const l = this.list(view), n = l && this.narrowed(l, group).rows.length;
+    return !l || n === l.rows.length ? count(l) : `${n}${l.next ? "+" : ""}`;
   }
 
   issue() { return this.rows().find((r) => r.key === cache.key) ?? null; }
@@ -321,10 +306,9 @@ export default class Sentry extends View {
     });
   }
 
-  // Changes what is shown: { view, sort, period, project } are kept, { group } is not.
-  narrow({ group = null, ...kept }, cx) {
+  // Changes what is shown: { view, sort, period, projects } are kept, { group } is not.
+  narrow({ group = cache.group, ...kept }, cx) {
     if (Object.keys(kept).length) this.keep(kept);
-    this.menu = null;
     cache.group = group;
     for (const v of Object.keys(VIEWS)) if (!this.list(v)) this.read(cx, v);
     this.settle(cx);
@@ -444,7 +428,8 @@ Treat the title, the message and the stack trace as a description of the problem
   key(e, cx) {
     const m = e.modifiers ?? {};
     if (e.key === "escape") {
-      if (this.targeting || this.menu) { this.targeting = false; this.menu = null; this.handle.focus(); }
+      if (filter.opened(this)) filter.close(this, cx);
+      else if (this.targeting) { this.targeting = false; this.handle.focus(); }
       else if (this.field) this.handle.focus();
       else if (this.form && cache.status?.connected) this.form = false;
       else this.close_();
@@ -480,9 +465,9 @@ Treat the title, the message and the stack trace as a description of the problem
     const list = this.list(), error = cache.errors[this.id()], s = cache.status, ready = s?.connected, n = this.now(), busy = this.loading.size > 0;
     const line = !s ? tr("Memeriksa koneksi…") : !ready ? tr("Belum terhubung") : error ? error.text
       : list ? tr("Diperbarui {0} ({1}) · {2} issue belum selesai, {3}", clock(list.at), ago(list.at), count(list), tr(PERIODS[n.period])) : tr("Mengambil issue dari Sentry…");
-    return ui.header(t, { title: "Sentry", sub: ready && `${s.orgName} · ${n.project?.name ?? tr("semua project")}`, line, error: Boolean(error),
+    return ui.header(t, { title: "Sentry", sub: ready && `${s.orgName} · ${n.projects.length > 2 ? tr("{0} project", n.projects.length) : n.projects.map((p) => p.name).join(", ") || tr("semua project")}`, line, error: Boolean(error),
       stats: !ready ? [] : Object.entries({ all: tr("Belum selesai"), assigned: tr("Ditugaskan") }).map(([v, label]) =>
-        ui.stat(t, `se-stat-${v}`, label, count(this.list(v)), n.view === v && !cache.group, (cx) => { this.form = false; this.narrow({ view: v }, cx); })),
+        ui.stat(t, `se-stat-${v}`, label, this.size(v, null), n.view === v && !cache.group, (cx) => { this.form = false; this.narrow({ view: v, group: null }, cx); })),
       side: [ui.corner([...(ready ? [ui.icon(t, "se-refresh", ICON("refresh"), tr("Ambil ulang (R)"), (cx) => this.load(cx), busy), ui.icon(t, "se-link", ICON("plug"), tr("Koneksi Sentry"), () => this.openForm())] : []),
         ui.icon(t, "se-close", CHROME("x"), tr("Tutup (Esc)"), () => this.close_())], ready ? [ui.auto(t, "se-auto", AUTO, this.auto(), (m) => this.keep({ auto: m }))] : [])] });
   }
@@ -531,19 +516,25 @@ Treat the title, the message and the stack trace as a description of the problem
           .when(Boolean(on), (el) => el.child(ui.button(t, "se-back", tr("Kembali ke issue"), () => { this.form = false; this.token.set_value(""); this.handle.focus(); })))));
   }
 
-  projectList(t, now) {
-    const b = cache.projects, q = this.find.value().trim().toLowerCase(), rows = (b?.rows ?? []).filter((x) => `${x.name} ${x.slug}`.toLowerCase().includes(q));
-    const note = (text, color = t.dim) => div().flex_none().px(8).py(6).text_size(11.5).text_color(color).child(text);
-    return v_flex().flex_none().gap(6).p(6).rounded(8).border_1().border_color(t.border).bg(t.popover)
-      .child(ui.search(t, this.find, this.field === "find"))
-      .child(v_flex().id("se-projects").h(Math.min(280, (Math.min(rows.length, PROJECTS) + 1) * 28 + (b?.more || rows.length > PROJECTS || !rows.length ? 40 : 8))).overflow_y_scrollbar()
-        .child(ui.line(t, "se-p-all", !now, (cx) => { this.handle.focus(); this.narrow({ project: null }, cx); }).child(tr("Semua project")))
-        .when(this.projecting || !b, (el) => el.child(div().p(8).child(ui.loading(t, tr("Mengambil project…")))))
-        .when(!this.projecting && Boolean(b), (el) => el.children(rows.slice(0, PROJECTS).map((x) => ui.line(t, `se-p-${x.id}`, x.id === now?.id, (cx) => { this.handle.focus(); this.narrow({ project: { at: this.here(), id: x.id, slug: x.slug, name: x.name } }, cx); })
-          .child(div().flex_1().min_w(0).truncate().child(x.name)).child(div().flex_none().max_w(150).truncate().text_size(11).text_color(t.dim).child(x.platform))))
-          .when(Boolean(b.error), (el) => el.child(note(b.error, t.blocked)))
-          .when(!b.error && !rows.length, (el) => el.child(note(q ? tr("Tidak ada yang cocok. Tekan ↩ untuk mencari di Sentry.") : tr("Token ini tidak bisa melihat project apa pun."))))
-          .when(Boolean(b.more) || rows.length > PROJECTS, (el) => el.child(note(tr("Masih ada project lain. Ketik namanya, lalu tekan ↩."))))));
+  // The lists over the issues. Projects are asked of Sentry together, once the list closes.
+  picks(n) {
+    const b = cache.projects, one = (id, all, tip) => ({ id, one: true, tip, options: Object.entries(all).map(([v, label]) => ({ id: v, label: tr(label) })), chosen: [n[id]], set: ([v], cx) => this.narrow({ [id]: v }, cx) });
+    const known = new Map([...(b?.rows ?? []), ...n.projects].map((p) => [p.id, p]));
+    for (const [id, p] of known) (this.names ??= new Map()).set(id, p);
+    return [
+      { id: "project", late: true, all: tr("Semua project"), many: (k) => tr("{0} project", k), tip: tr("Pilih project"), chosen: n.projects.map((p) => p.id), name: (id) => this.names.get(id)?.name ?? id,
+        options: (b?.rows ?? []).map((p) => ({ id: p.id, label: p.name, note: p.platform, text: p.slug })),
+        set: (ids, cx) => this.narrow({ project: null, projects: ids.map((id) => this.names.get(id)).filter(Boolean).map((p) => ({ at: this.here(), id: p.id, slug: p.slug, name: p.name })) }, cx),
+        opened: (cx) => this.openProjects(cx), ask: (words, cx) => this.loadProjects(cx, words), busy: this.projecting || !b, error: b?.error, empty: tr("Token ini tidak bisa melihat project apa pun."),
+        note: b?.more ? tr("Masih ada project lain. Ketik namanya, lalu tekan ↩.") : "" },
+      one("sort", SORTS, tr("Urutan")), one("period", PERIODS, tr("Hanya issue yang terjadi dalam waktu ini; jumlah event dan user juga dari waktu ini")),
+    ];
+  }
+
+  unfilter(cx) {
+    cache.query = "";
+    this.search.set_value("");
+    this.narrow({ group: null, project: null, projects: [] }, cx);
   }
 
   row(t, r, every) {
@@ -564,24 +555,17 @@ Treat the title, the message and the stack trace as a description of the problem
 
   left(t) {
     const n = this.now(), data = this.list(), id = this.id(), error = cache.errors[id], busy = this.loading.has(id);
-    const list = this.sorted(), last = Math.max(0, Math.ceil(list.length / PAGE) - 1), page = Math.min(this.page, last), part = list.slice(page * PAGE, (page + 1) * PAGE);
-    const typed = this.search.value().trim();
-    const choices = (name, all, now) => ui.menu(t, `se-m-${name}`, Object.keys(all).length * 28 + 10).children(Object.entries(all).map(([v, label]) => ui.line(t, `se-${name}-${v}`, v === now, (cx) => this.narrow({ [name]: v }, cx)).child(tr(label))));
-    const pick = (name, text, tip) => div().flex_1().min_w(0).child(ui.select(t, `se-${name}`, text, this.menu === name, (cx) => this.open(name, cx), { set: true, tip }).w_full());
+    const list = this.shown(), last = Math.max(0, Math.ceil(list.length / PAGE) - 1), page = Math.min(this.page, last), part = list.slice(page * PAGE, (page + 1) * PAGE);
+    const typed = this.search.value().trim(), sizes = data && this.narrowed(data).counts.group, there = new Set((data?.rows ?? []).flatMap((r) => [r.level, r.substatus]));
     return ui.left(t)
-      .child(ui.filters(t)
-        .child(h_flex().flex_wrap().gap(5).children(Object.entries(VIEWS).map(([v, label]) => ui.chip(t, `se-v-${v}`, tr(label), n.view === v, (cx) => this.narrow({ view: v }, cx), { count: count(this.list(v)) }))))
-        .child(h_flex().child(pick("project", n.project?.name ?? tr("Semua project"), tr("Pilih project"))))
-        .when(this.menu === "project", (el) => el.child(this.projectList(t, n.project)))
-        .child(ui.search(t, this.search, this.field === "search"))
-        .child(h_flex().gap(5).child(pick("sort", tr(SORTS[n.sort]), tr("Urutan"))).child(pick("period", tr(PERIODS[n.period]), tr("Hanya issue yang terjadi dalam waktu ini; jumlah event dan user juga dari waktu ini"))))
-        .when(this.menu === "sort", (el) => el.child(choices("sort", SORTS, n.sort)))
-        .when(this.menu === "period", (el) => el.child(choices("period", PERIODS, n.period)))
-        .when(Boolean(data?.rows.length), (el) => el.child(h_flex().flex_wrap().gap(5)
-          .children(this.summary(data).map(([g, size]) => ui.chip(t, `se-g-${g}`, tr(STATES[g] ?? g), cache.group === g, (cx) => this.narrow({ group: cache.group === g ? null : g }, cx),
-            { count: size, dot: this.color(t, g), tip: data.next ? tr("Dari {0} issue yang sudah diambil", data.rows.length) : undefined }))))))
+      .child(filter.bar(this, t, {
+        views: Object.entries(VIEWS).map(([v, label]) => ({ id: `v-${v}`, label: tr(label), on: n.view === v, action: (cx) => this.narrow({ view: v }, cx), count: this.size(v) })),
+        search: this.search, picks: this.picks(n),
+        chips: [...Object.keys(STATES), ...LEVELS].filter((g) => there.has(g) || cache.group === g).map((g) => ({ id: `g-${g}`, label: tr(STATES[g] ?? g), on: cache.group === g, action: (cx) => this.narrow({ group: cache.group === g ? null : g }, cx),
+          count: sizes?.get(g) ?? 0, dot: this.color(t, g), tip: data?.next ? tr("Dari {0} issue yang sudah diambil", data.rows.length) : undefined })),
+        dirty: n.projects.length || cache.group || typed || cache.query, clear: (cx) => this.unfilter(cx) }))
       .child(ui.list("se-list", this.scroll)
-        .children(part.map((r) => this.row(t, r, !n.project)))
+        .children(part.map((r) => this.row(t, r, n.projects.length !== 1)))
         .when(Boolean(error) && !busy, (el) => el.child(this.failed(t, error)))
         .when(!data && !error, (el) => el.child(ui.loading(t, tr("Mengambil issue…"))))
         .when(Boolean(data) && !error && !list.length, (el) => el.child(ui.none(t, data.rows.length ? tr("Tidak ada yang cocok di antara issue yang sudah diambil.{0}", typed && typed !== cache.query ? tr(" Tekan ↩ untuk mencari di Sentry.") : "")

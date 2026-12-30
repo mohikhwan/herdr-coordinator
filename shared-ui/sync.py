@@ -14,10 +14,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MODS = HERE.parent / "mods"
 DIALOGS = ("inbox", "workers", "jira", "slack", "sentry", "github-issues", "github-prs")
-SPEAK = DIALOGS + ("claude-usage", "google-ai-quota", "language", "toolbar-settings")
+SPEAK = DIALOGS + ("claude-usage", "google-ai-quota", "language", "toolbar-settings", "clock")
 USES = {
     "modal.js": DIALOGS,
     "inbox-item.js": ("jira", "slack", "sentry", "github-issues"),
+    "filter.js": ("inbox", "jira", "sentry", "github-issues", "github-prs"),
+    "inbox-words.js": ("inbox", "workers"),
     "crew.js": ("inbox", "jira", "sentry", "github-issues", "github-prs"),
     "i18n.js": SPEAK,
     "en-shared.js": SPEAK,

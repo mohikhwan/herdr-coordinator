@@ -574,7 +574,7 @@ def main():
     s.add_parser("projects").add_argument("--name")
     q = s.add_parser("issues")
     q.add_argument("view", choices=("all", "assigned"))
-    q.add_argument("--project", type=int)
+    q.add_argument("--project", type=int, action="append", help="can be given several times")
     q.add_argument("--sort", choices=SORTS, default="date")
     q.add_argument("--period", choices=PERIODS, default="14d")
     q.add_argument("--query", default="")

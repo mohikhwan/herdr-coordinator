@@ -12,6 +12,8 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, TextareaState, TextView, ScrollHandle } from "gpui-base";
 import { shared, setShared, spaces, panes, agents, focused, theme, hc, exec, run, notify, window, knownAgents, checking, props, closeOverlay, pickFolder, home, appHome, watchFolder } from "herdr";
 import * as ui from "./modal.js";
+import * as filter from "./filter.js";
+import { KINDS, STAGES, COLORS, kindOf, stageOf, shade, statusOf } from "./inbox-words.js";
 import { tr, mark, called } from "./i18n.js";
 import { crewed } from "./crew.js";
 
@@ -22,27 +24,8 @@ const CHROME = (name) => `mods/workspace-chrome/${name}.svg`;
 const ICON = (name) => `mods/${MOD}/${name}.svg`;
 const PAGE = 40;
 // id, its name, its icon, its theme color
-const KINDS = [
-  ["todo", mark("Tugas"), CHROME("pin"), "ansi5"],
-  ["reply", mark("Balas"), CHROME("square-pen"), "ansi4"],
-  ["review", mark("Review"), CHROME("search"), "ansi6"],
-  ["decide", mark("Putuskan"), CHROME("git-compare"), "ansi3"],
-];
-// How far an item is, as inbox.py names it: its word, icon and theme color. Not to be mixed up with the
-// kind "todo", which is called a task on the screen, nor with `status`, the line agents write.
-const STAGES = [
-  ["todo", mark("Todo"), ICON("stage-todo"), "muted"],
-  ["doing", mark("Dikerjakan"), ICON("stage-doing"), "ansi4"],
-  ["waiting", mark("Menunggu"), ICON("stage-waiting"), "ansi3"],
-  ["done", mark("Selesai"), CHROME("circle-check"), "ansi2"],
-];
 const OPEN = "open"; // the list of everything not done
-const stageOf = (item) => STAGES.find(([id]) => id === (item.done ? "done" : item.stage)) ?? STAGES[0];
-// A label's color, as inbox.py names it, and the theme's shade of it.
-const COLORS = { red: "ansi1", yellow: "ansi3", green: "ansi2", cyan: "ansi6", blue: "ansi4", purple: "ansi5", gray: "muted" };
-const shade = (t, label) => t[COLORS[label.color]] ?? t.muted;
 const NONE = "none"; // the filter for items without a label
-const kindOf = (item) => KINDS.find(([id]) => id === item.kind) ?? KINDS[0];
 const PRESETS = [
   [mark("Kerjakan"), "Kerjakan item ini sampai selesai, lalu ringkas hasilnya. Jangan commit atau push."],
   [mark("Lengkapi"), "Lengkapi item ini: cari konteks yang relevan, lalu jelaskan apa yang perlu dikerjakan dan langkahnya. Jangan ubah file apa pun."],
@@ -50,9 +33,9 @@ const PRESETS = [
 ];
 
 // Outlives the overlay: what was being written, and the last list, are there on opening it again.
-// The list is narrowed to a `stage`, a `kind` and a `label` (an id). `manage` is the label being made or
+// The list is narrowed to a `stage`, a `kind` and `tags`: labels by id, of which an item has at least one. `manage` is the label being made or
 // changed: { id, name, color, cutting: its delete waits for a yes }.
-const cache = { items: null, labels: [], stage: OPEN, kind: null, label: null, manage: null, key: null, drafts: new Map(), form: null };
+const cache = { items: null, labels: [], stage: OPEN, kind: null, tags: [], manage: null, key: null, drafts: new Map(), form: null };
 
 const oneLine = (s) => (s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
 const say = (e) => oneLine(String(e?.message ?? e)).replace(/^Error: /, "");
@@ -75,11 +58,6 @@ function happened(h) {
   if (e.ev === "sent") return tr("dikirim ke {0}{1}", called(e.to), e.text ? `: ${e.text}` : "");
   return e.by ? `${who(e.by)}: ${e.text}` : e.text ?? "";
 }
-// The status in words: sending is a code, or in an older entry a sentence of the person's own.
-function statusOf({ status: s }) {
-  const to = s.ev === "sent" ? s.to : s.by === "saya" ? /^Dikirim ke (.*)$/.exec(s.text)?.[1] : null;
-  return to ? tr("Dikirim ke {0}", called(to)) : s.text;
-}
 const freeColor = () => Object.keys(COLORS).find((c) => !cache.labels.some((l) => l.color === c)) ?? "blue";
 function ago(ms) {
   const m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
@@ -101,6 +79,9 @@ export default class Inbox extends View {
     this.name = InputState.new({ placeholder: tr("Nama label, maksimal 40 huruf") });
     this.name.on("change", (_e, cx) => { if (cache.manage) cache.manage.name = this.name.value(); this.problem = ""; cx.notify(); });
     this.name.on("submit", (_e, cx) => { this.keepLabel(cx); cx.notify(); });
+    this.search = InputState.new({ placeholder: tr("Cari judul, catatan, label…  ( / )") });
+    this.search.on("change", (_e, cx) => { this.narrow({}); cx.notify(); });
+    filter.setup(this);
     this.staging = null; // the item in the list whose stages are shown to choose from
     this.quick = InputState.new({ placeholder: tr("Nama label, lalu Enter") });
     this.naming = false; // the box for a new label is open beside an item's labels
@@ -117,14 +98,14 @@ export default class Inbox extends View {
     // Enter is a new line in the larger fields; Cmd+Enter (Ctrl+Enter elsewhere) saves or sends.
     this.note.on("submit", (e, cx) => { if (e?.secondary) { this.save(cx); cx.notify(); } });
     this.text.on("submit", (e, cx) => { if (e?.secondary) { this.send(cx); cx.notify(); } });
-    for (const [name, field] of [["name", this.name], ["quick", this.quick], ["title", this.title], ["note", this.note], ["text", this.text]]) {
+    for (const [name, field] of [["search", this.search], ["name", this.name], ["quick", this.quick], ["title", this.title], ["note", this.note], ["text", this.text]]) {
       field.on("focus", (_e, cx) => { this.field = name; cx.notify(); });
       field.on("blur", (_e, cx) => { if (this.field === name) this.field = null; cx.notify(); });
     }
     if (checking()) return;
     // Others open it at one item: "i3".
     const ask = shared("inbox.ask");
-    if (ask) { Object.assign(cache, { key: ask, stage: OPEN, kind: null, label: null, form: null, manage: null }); setShared("inbox.ask", null); }
+    if (ask) { Object.assign(cache, { key: ask, stage: OPEN, kind: null, tags: [], form: null, manage: null }); this.asked = ask; setShared("inbox.ask", null); }
     if (cache.form) this.fill(); else if (cache.manage) this.edit(cache.manage); else this.handle.focus();
     this.text.set_value(cache.drafts.get(cache.key) ?? "");
     cx.spawn(async (cx) => {
@@ -152,10 +133,15 @@ export default class Inbox extends View {
       const out = JSON.parse(r.stdout);
       id = out.id;
       // An older read that ends late doesn't put back what a newer one replaced.
-      if (turn > (this.applied ?? 0)) { this.applied = turn; cache.items = out.items; cache.labels = out.labels ?? []; if (cache.label !== NONE && !this.label(cache.label)) cache.label = null; }
+      if (turn > (this.applied ?? 0)) { this.applied = turn; cache.items = out.items; cache.labels = out.labels ?? []; cache.tags = cache.tags.filter((id) => id === NONE || this.label(id)); }
       this.error = "";
     } catch (e) { this.error = say(e); if (op.op !== "read") notify({ title: tr("Inbox tidak tersimpan"), body: this.error, level: "error" }); }
+    // One that others asked for may be done already.
+    const asked = this.asked && (cache.items ?? []).find((i) => i.id === this.asked);
+    if (asked && !this.fits(asked)) cache.stage = stageOf(asked)[0];
+    this.asked = null;
     if (!this.item()) this.choose(this.shown()[0] ?? null);
+    if (asked) { const at = this.shown().indexOf(asked); while (at >= this.limit) this.limit += PAGE; this.scroll.scroll_to_item(Math.max(0, at)); }
     cx.notify();
     return id;
   }
@@ -163,14 +149,15 @@ export default class Inbox extends View {
   label(id) { return cache.labels.find((l) => l.id === id) ?? null; }
   // An item's labels in the order the person made them; one deleted meanwhile is left out.
   labels(item) { return cache.labels.filter((l) => item.labels?.includes(l.id)); }
-  has(item, label) { return !label || (label === NONE ? !this.labels(item).length : Boolean(item.labels?.includes(label))); }
+  has(item, tags) { return !tags.length || tags.some((id) => (id === NONE ? !this.labels(item).length : item.labels?.includes(id))); }
+  words(i) { return `${i.id} ${i.title} ${i.note} ${called(i.from)} ${i.status?.text ?? ""} ${this.labels(i).map((l) => l.name).join(" ")}`.toLowerCase(); }
 
   open() { return (cache.items ?? []).filter((i) => !i.done); }
   item() { return this.shown().find((i) => i.id === cache.key) ?? null; }
 
-  // Whether an item is in a list narrowed this way; the counts ask it with one of the three changed.
-  fits(i, { stage = cache.stage, kind = cache.kind, label = cache.label } = {}) {
-    return (stage === OPEN ? !i.done : stageOf(i)[0] === stage) && (!kind || kindOf(i)[0] === kind) && this.has(i, label);
+  // Whether an item is in a list narrowed this way; the counts ask it with one of them changed.
+  fits(i, { stage = cache.stage, kind = cache.kind, tags = cache.tags } = {}) {
+    return (stage === OPEN ? !i.done : stageOf(i)[0] === stage) && (!kind || kindOf(i)[0] === kind) && this.has(i, tags) && filter.worded(this.search.value(), (x) => this.words(x))(i);
   }
   count(by) { return (cache.items ?? []).filter((i) => this.fits(i, by)).length; }
   shown() { return (cache.items ?? []).filter((i) => this.fits(i)).sort((a, b) => (b.done ?? b.updated) - (a.done ?? a.updated)); }
@@ -313,7 +300,7 @@ export default class Inbox extends View {
       if (id) {
         this.cancel();
         const item = (cache.items ?? []).find((i) => i.id === id) ?? null;
-        if (item && !this.fits(item)) Object.assign(cache, { stage: item.done ? "done" : OPEN, kind: null, label: null });
+        if (item && !this.fits(item)) Object.assign(cache, { stage: item.done ? "done" : OPEN, kind: null, tags: [] }), this.search.set_value("");
         this.choose(item);
         this.scroll.scroll_to_item(0);
       } else this.problem = this.error;
@@ -402,7 +389,8 @@ Do not mark the item done yourself; I do that.`;
   key(e, cx) {
     const m = e.modifiers ?? {};
     if (e.key === "escape") {
-      if (this.targeting || this.staging) { this.targeting = false; this.staging = null; }
+      if (filter.opened(this)) filter.close(this, cx);
+      else if (this.targeting || this.staging) { this.targeting = false; this.staging = null; }
       else if (this.naming) this.stopNaming();
       else if (cache.manage?.cutting) cache.manage.cutting = false;
       else if (cache.manage) this.leave();
@@ -410,6 +398,7 @@ Do not mark the item done yourself; I do that.`;
       else if (this.field) this.handle.focus();
       else closeOverlay(props()?.overlay ?? MOD);
     } else if (this.field || cache.form || cache.manage || m.platform || m.control || m.alt) return;
+    else if (e.key === "/") this.search.focus();
     else if (e.key === "n") this.compose(null);
     else if (e.key === "e" && this.item()) this.compose(this.item());
     else if (e.key === "d" && this.item()) this.finish(this.item(), cx);
@@ -433,7 +422,7 @@ Do not mark the item done yourself; I do that.`;
   head(t) {
     const n = this.open().length;
     return ui.header(t, { title: "Inbox", sub: cache.items === null ? "" : n ? tr("{0} hal menunggu ditanggapi", n) : tr("Tidak ada yang menunggu"), error: Boolean(this.error),
-      line: this.error || tr("↑↓ pilih · 1–4 status · N baru · E ubah · L label · D selesai · Enter tulis ke buruh · Esc tutup"),
+      line: this.error || tr("/ cari · ↑↓ pilih · 1–4 status · N baru · E ubah · L label · D selesai · Enter tulis ke buruh · Esc tutup"),
       side: [ui.button(t, "in-new", tr("+ Baru"), () => this.compose(null), { look: "main", tip: tr("Tulis item baru (N)") }), ui.corner([ui.icon(t, "in-close", CHROME("x"), tr("Tutup (Esc)"), () => closeOverlay(props()?.overlay ?? MOD))])] });
   }
 
@@ -453,39 +442,26 @@ Do not mark the item done yourself; I do that.`;
   }
 
   left(t) {
-    const list = this.shown(), kinds = KINDS.filter(([id]) => cache.kind === id || this.count({ kind: id }));
+    const list = this.shown(), m = cache.manage;
     return ui.left(t)
-      .child(ui.filters(t)
-        .child(ui.segments(t, "in-f", [[OPEN, tr("Terbuka"), { icon: CHROME("layers"), color: t.accent }], ...STAGES.map(([id, word, icon, color]) => [id, tr(word), { icon, color: t[color] }])]
-          .map(([id, word, o]) => [id, word, { ...o, count: this.count({ stage: id }) }]), cache.stage, (stage) => this.narrow({ stage })))
-        .child(this.labelBar(t))
-        // Which kind, only when there is something to choose.
-        .when(kinds.length > 1 || Boolean(cache.kind), (el) => el.child(ui.wrap(kinds.map(([id, word, icon]) => ui.chip(t, `in-k-f-${id}`, tr(word), cache.kind === id, () => this.narrow({ kind: cache.kind === id ? null : id }), { icon, count: this.count({ kind: id }), tip: cache.kind === id ? tr("Tampilkan semua jenis") : tr("Hanya jenis ini") }))))))
+      .child(filter.bar(this, t, {
+        views: [[null, tr("Semua")], ...KINDS].map(([id, word, icon]) => ({ id: `k-${id}`, label: tr(word), icon, on: cache.kind === id, action: () => this.narrow({ kind: id }), count: this.count({ kind: id }) })),
+        search: this.search,
+        picks: [{ id: "label", all: tr("Semua label"), many: (n) => tr("{0} label", n), tip: tr("Pilih label"), chosen: cache.tags, set: (tags) => this.narrow({ tags }), empty: tr("Belum ada label."),
+          options: [...cache.labels.map((l) => ({ id: l.id, label: l.name, dot: shade(t, l), count: this.count({ tags: [l.id] }), editTip: tr("Ubah nama, warna, atau hapus label"), edit: () => this.edit(l) })), { id: NONE, label: tr("Tanpa label"), count: this.count({ tags: [NONE] }) }],
+          add: { label: tr("Buat label"), action: () => this.edit(null) } }],
+        states: [[OPEN, tr("Terbuka"), CHROME("layers")], ...STAGES].map(([id, word, icon]) => ({ id: `s-${id}`, label: tr(word), icon, on: cache.stage === id, action: () => this.narrow({ stage: id }), count: this.count({ stage: id }) })),
+        dirty: cache.kind || cache.tags.length || this.search.value().trim(), clear: () => { this.search.set_value(""); this.narrow({ kind: null, tags: [] }); } })
+        .when(Boolean(m), (el) => el.child(this.labelBox(t, m))))
       .child(ui.list("in-list", this.scroll)
         .when(cache.items === null && !this.error, (el) => el.child(ui.loading(t, tr("Membuka inbox…"))))
         .when(cache.items === null && Boolean(this.error), (el) => el.child(ui.failed(t, this.error, ui.button(t, "in-again", tr("Coba lagi"), (cx) => cx.spawn((cx) => this.apply({ op: "read" }, cx))))))
         .children(list.slice(0, this.limit).map((i) => this.row(t, i)))
-        .when(cache.items !== null && !list.length, (el) => el.child(ui.none(t, cache.label || cache.kind ? tr("Tidak ada item yang cocok dengan saringan ini.") : cache.stage === OPEN ? tr("Kosong. Tekan N untuk mencatat sesuatu.") : tr("Tidak ada item berstatus {0}.", tr(stageOf({ stage: cache.stage, done: cache.stage === "done" })[1])))))
+        .when(cache.items !== null && !list.length, (el) => el.child(ui.none(t, cache.tags.length || cache.kind || this.search.value().trim() ? tr("Tidak ada item yang cocok dengan saringan ini.") : cache.stage === OPEN ? tr("Kosong. Tekan N untuk mencatat sesuatu.") : tr("Tidak ada item berstatus {0}.", tr(stageOf({ stage: cache.stage, done: cache.stage === "done" })[1])))))
         .when(list.length > this.limit, (el) => el.child(h_flex().flex_none().child(ui.chip(t, "in-more", tr("Tampilkan lagi ({0})", list.length - this.limit), false, () => { this.limit += PAGE; })))));
   }
 
-  // The labels over the list: a click narrows it. The chosen one has a pencil, any one a right-click,
-  // and + makes one, all in the box right under them. Many labels scroll, so the list keeps its room.
-  labelBar(t) {
-    const m = cache.manage, one = (l) => ui.chip(t, `in-l-${l.id}`, l.name, cache.label === l.id, () => this.narrow({ label: l.id }), { dot: shade(t, l), count: this.count({ label: l.id }), max: 210, tip: tr("{0} · klik kanan untuk mengubah", l.name) })
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.edit(l); cx.notify(); })
-      .when(cache.label === l.id, (el) => el.child(h_flex().id(`in-l-e-${l.id}`).size(18).mr(-4).flex_none().items_center().justify_center().rounded(4).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .tooltip(tr("Ubah nama, warna, atau hapus label")).accessibility_label(tr("Ubah label")).on_click((_e, cx) => { cx.stop_propagation(); if (m?.id === l.id) this.leave(); else this.edit(l); cx.notify(); }).child(svg(CHROME("square-pen")).size(12))));
-    return v_flex().w_full().gap(7)
-      .child(h_flex().w_full().gap(5).items_start()
-        .child(h_flex().id("in-labels").flex_1().min_w(0).max_h(96).overflow_y_scrollbar().flex_wrap().gap(5)
-          .child(ui.chip(t, "in-l-all", tr("Semua"), !cache.label, () => this.narrow({ label: null }), { count: this.count({ label: null }) }))
-          .children(cache.labels.map(one))
-          .child(ui.chip(t, "in-l-none", tr("Tanpa label"), cache.label === NONE, () => this.narrow({ label: NONE }), { count: this.count({ label: NONE }) })))
-        .child(ui.chip(t, "in-l-new", svg(CHROME("plus")).size(12).flex_none(), Boolean(m && !m.id), () => (m && !m.id ? this.leave() : this.edit(null)), { tip: tr("Buat label"), color: t.accent }).px(5)))
-      .when(Boolean(m), (el) => el.child(this.labelBox(t, m)));
-  }
-
+  // Makes a label or changes one; the list of labels opens it, right under the filters.
   labelBox(t, m) {
     const used = (cache.items ?? []).filter((i) => i.labels?.includes(m.id)).length, was = this.label(m.id);
     const swatch = (c) => h_flex().id(`in-c-${c}`).size(24).flex_none().items_center().justify_center().rounded(7).border_1().border_color(m.color === c ? t.accent : t.border).cursor_pointer()

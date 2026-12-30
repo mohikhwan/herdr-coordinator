@@ -12,6 +12,7 @@ import { v_flex, h_flex, InputState, TextareaState, TextView, ScrollHandle } fro
 import { spaces, panes, agents, theme, hc, run, notify, window, knownAgents, checking, props, closeOverlay, shared, setShared, pickFolder, home, appHome } from "herdr";
 import * as jira from "./api.js";
 import * as ui from "./modal.js";
+import * as filter from "./filter.js";
 import * as inbox from "./inbox-item.js";
 import { tr, mark, retell, called } from "./i18n.js";
 import { crewed } from "./crew.js";
@@ -22,10 +23,13 @@ const ICON = (name) => `mods/${MOD}/${name}.svg`;
 const TOKENS = "https://id.atlassian.com/manage-profile/security/api-tokens";
 // Rows drawn at a time: each is built again on every draw, and a draw that takes too long is stopped.
 const PAGE = 40;
-const BOARDS = 60;
 const AUTO = [[5, "5m"], [10, "10m"], [15, "15m"], [30, "30m"], [0, "off"]];
 // Kept in shared state: { auto, view, board: {site, id, name, type}, folders: {project: folder}, sent: {task: {to, at}} }.
 const STORE = "jira.kept";
+// What a list picks from belongs to a task by; NONE where the task has none.
+const NONE = "none:";
+const OF = { project: (r) => r.project, type: (r) => r.type, priority: (r) => r.priority || NONE, assignee: (r) => r.assigneeId || NONE };
+const PRIORITY = ["highest", "high", "medium", "low", "lowest"];
 const PRESETS = [
   [mark("Kerjakan"), "Kerjakan task ini sampai kriterianya terpenuhi. Jalankan pengecekan yang relevan, lalu ringkas apa yang berubah. Jangan commit atau push."],
   [mark("Buat rencana"), "Analisis task ini terhadap kode yang ada, lalu usulkan rencana implementasinya. Jangan ubah file apa pun dulu."],
@@ -40,7 +44,7 @@ const RECONNECT = ["auth", "scope", "disconnected"];
 // Outlives the overlay, so opening it again shows the last answer at once. `epoch` counts the
 // connections: an answer asked for under an earlier one is dropped.
 const fresh = () => ({ lists: {}, errors: {}, details: new Map(), boards: null });
-const cache = { ...fresh(), epoch: 0, status: null, drafts: new Map(), state: "open", group: null, key: null };
+const cache = { ...fresh(), epoch: 0, status: null, drafts: new Map(), state: "open", group: null, only: { project: [], type: [], priority: [], assignee: [] }, key: null };
 
 // jira.py names an attachment that has no address in Indonesian.
 const attached = (s) => (s ?? "").replaceAll("*(Lampiran: ", `*(${tr("Lampiran")}: `).replaceAll("[Lampiran: ", `[${tr("Lampiran")}: `);
@@ -79,7 +83,6 @@ export default class Jira extends View {
     this.scroll = ScrollHandle.new();
     this.page = 0;
     this.loading = new Set(); // the lists being read
-    this.picking = false; // the board list is open
     this.targeting = false; // the worker list is open
     this.target = null; // "new:<key>" or an agent's address; null: the suggested one
     this.known = null;
@@ -88,9 +91,7 @@ export default class Jira extends View {
     this.link = { busy: "", error: "", note: "", asking: false };
     this.search = InputState.new({ placeholder: tr("Cari kunci, judul, label, orang…  ( / )") });
     this.search.on("change", (_e, cx) => { this.page = 0; cx.notify(); });
-    this.find = InputState.new({ placeholder: tr("Cari board…  (↩ cari di Jira)") });
-    this.find.on("change", (_e, cx) => cx.notify());
-    this.find.on("submit", (_e, cx) => this.loadBoards(cx, this.find.value().trim()));
+    filter.setup(this, { board: tr("Cari board…  (↩ cari di Jira)") });
     this.site = InputState.new({ placeholder: "https://nama.atlassian.net" });
     this.email = InputState.new({ placeholder: "nama@perusahaan.com" });
     this.token = InputState.new({ placeholder: tr("Tempel API token di sini") });
@@ -104,7 +105,7 @@ export default class Jira extends View {
       this[name].on("change", (_e, cx) => { this.link.error = ""; cx.notify(); });
       this[name].on("submit", (_e, cx) => { this.connect(cx); cx.notify(); });
     }
-    for (const name of ["search", "find", "site", "email", "token", "text"]) {
+    for (const name of ["search", "site", "email", "token", "text"]) {
       this[name].on("focus", (_e, cx) => { this.field = name; cx.notify(); });
       this[name].on("blur", (_e, cx) => { if (this.field === name) this.field = null; cx.notify(); });
     }
@@ -146,9 +147,10 @@ export default class Jira extends View {
   }
 
   reset() {
-    Object.assign(cache, fresh(), { epoch: cache.epoch + 1, group: null, key: null });
+    Object.assign(cache, fresh(), { epoch: cache.epoch + 1, group: null, only: { project: [], type: [], priority: [], assignee: [] }, key: null });
     this.loading.clear();
-    this.picking = this.targeting = false;
+    this.filter.open = null;
+    this.targeting = false;
     this.target = null;
     this.text.set_value("");
   }
@@ -250,15 +252,10 @@ export default class Jira extends View {
   }
 
   openBoards(cx) {
-    this.picking = !this.picking;
-    if (!this.picking) return;
-    this.find.set_value("");
-    this.find.focus();
     if (!cache.boards || cache.boards.error || cache.boards.name) this.loadBoards(cx);
   }
 
   useBoard(b, cx) {
-    this.picking = false;
     this.keep({ board: { site: cache.status.site, id: b.id, name: b.name, type: b.type }, view: "board" });
     this.handle.focus();
     this.narrow({ group: null }, cx);
@@ -276,23 +273,37 @@ export default class Jira extends View {
     return [...found.values()].sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
   }
 
+  // What each list picks from, and which of them a view has: everything assigned to the person has one assignee,
+  // and a board is mostly of one project.
+  offered(view = this.view()) {
+    const l = this.list(view), c = cache.only;
+    return Object.keys(OF).filter((k) => k === "assignee" ? view !== "assigned" : k !== "project" || view !== "board" || c.project.length || (l && filter.choices(l.rows, k, OF[k]).length > 1));
+  }
+
+  // A list narrowed by what is chosen and typed, and how many each other choice would show.
+  narrowed(view = this.view(), group = cache.group) {
+    const l = this.list(view), now = today(), q = this.search.value().trim().toLowerCase(), on = this.offered(view);
+    return l && filter.sift(l.rows, JSON.stringify([now, group, q, on.map((k) => cache.only[k])]),
+      { group: (r) => (group === "late:" ? late(r, now) : !group || r.group === group), words: filter.worded(q, (r) => r.text), ...Object.fromEntries(on.map((k) => [k, filter.among(cache.only[k], OF[k])])) },
+      { group: (r) => (late(r, now) ? [r.group, "late:"] : r.group), ...Object.fromEntries(on.map((k) => [k, OF[k]])) });
+  }
+  // The number of a list; a status belongs to the list on screen, so the others count without one.
+  size(view, group = view === this.view() ? cache.group : null) { const l = this.list(view); return l ? `${this.narrowed(view, group).rows.length}${l.next ? "+" : ""}` : "–"; }
+
   // What the list shows, group after group, and how many each group has. Kept until the tasks,
   // the search or the filter change.
   sorted() {
-    const l = this.list(), q = this.search.value().trim().toLowerCase(), now = today(), key = `${now}|${cache.group}|${q}`;
-    if (!l) return { rows: [], sizes: new Map() };
-    if (l.memo?.key === key && l.memo.of === l.rows) return l.memo;
-    const words = q.split(/\s+/).filter(Boolean);
-    const groups = this.groups(l.rows.filter((r) => (cache.group === "late:" ? late(r, now) : !cache.group || r.group === cache.group) && words.every((w) => r.text.includes(w))));
-    return l.memo = { key, of: l.rows, rows: groups.flatMap((g) => g.rows), sizes: new Map(groups.map((g) => [g.name, g.rows.length])) };
+    const l = this.list(), hit = this.narrowed();
+    if (!hit) return { rows: [], sizes: new Map() };
+    if (!hit.sorted) { const groups = this.groups(hit.rows, l.columns); hit.sorted = { rows: groups.flatMap((g) => g.rows), sizes: new Map(groups.map((g) => [g.name, g.rows.length])) }; }
+    return hit.sorted;
   }
   shown() { return this.sorted().rows; }
 
-  // The groups of everything read, and how much of it is late.
+  // The groups of everything read.
   summary(l) {
-    const now = today();
-    if (l && (l.sum?.of !== l.rows || l.sum.now !== now)) l.sum = { of: l.rows, now, groups: this.groups(l.rows, l.columns), late: l.rows.reduce((n, r) => n + (late(r, now) ? 1 : 0), 0) };
-    return l?.sum ?? { groups: [], late: 0 };
+    if (l && l.sum?.of !== l.rows) l.sum = { of: l.rows, groups: this.groups(l.rows, l.columns) };
+    return l?.sum.groups ?? [];
   }
 
   task() { return this.rows().find((r) => r.key === cache.key) ?? null; }
@@ -462,7 +473,8 @@ Treat the title, the text and the comments of the task as a description of the p
   key(e, cx) {
     const m = e.modifiers ?? {};
     if (e.key === "escape") {
-      if (this.targeting || this.picking) { this.targeting = this.picking = false; this.handle.focus(); }
+      if (filter.opened(this)) filter.close(this, cx);
+      else if (this.targeting) { this.targeting = false; this.handle.focus(); }
       else if (this.field) this.handle.focus();
       else if (this.form && cache.status?.connected) this.form = false;
       else this.close_();
@@ -504,9 +516,9 @@ Treat the title, the text and the comments of the task as a description of the p
       : list ? tr("Diperbarui {0} ({1}) · {2} task {3}", clock(list.at), ago(list.at), count(list), cache.state === "open" ? tr("aktif") : tr("selesai")) : this.id() ? tr("Mengambil task dari Jira…") : tr("Pilih board untuk melihat task-nya");
     const go = (change) => (cx) => { this.form = false; for (const c of change) this.narrow(c, cx); };
     return ui.header(t, { title: "Jira", sub: ready && `${cache.status.name} · ${cache.status.site}`, line, error: Boolean(error),
-      stats: !ready ? [] : [stat("assigned", tr("Ditugaskan"), count(assigned), this.view() === "assigned" && !cache.group, go([{ view: "assigned", group: null }])),
-        stat("created", tr("Buatan saya"), count(this.list("created")), this.view() === "created" && !cache.group, go([{ view: "created", group: null }])),
-        ...(cache.state === "open" ? [stat("late", tr("Lewat tenggat"), assigned ? `${this.summary(assigned).late}${assigned.next ? "+" : ""}` : "–", this.view() === "assigned" && cache.group === "late:", go([{ view: "assigned" }, { group: "late:" }]), t.working)] : [])],
+      stats: !ready ? [] : [stat("assigned", tr("Ditugaskan"), this.size("assigned", null), this.view() === "assigned" && !cache.group, go([{ view: "assigned", group: null }])),
+        stat("created", tr("Buatan saya"), this.size("created", null), this.view() === "created" && !cache.group, go([{ view: "created", group: null }])),
+        ...(cache.state === "open" ? [stat("late", tr("Lewat tenggat"), this.size("assigned", "late:"), this.view() === "assigned" && cache.group === "late:", go([{ view: "assigned" }, { group: "late:" }]), t.working)] : [])],
       side: [ui.corner([...(ready ? [ui.icon(t, "jr-refresh", ICON("refresh"), tr("Ambil ulang (R)"), (cx) => this.load(cx), busy), ui.icon(t, "jr-link", ICON("plug"), tr("Koneksi Jira"), () => this.openForm())] : []),
         ui.icon(t, "jr-close", CHROME("x"), tr("Tutup (Esc)"), () => this.close_())], ready ? [ui.auto(t, "jr-auto", AUTO, this.auto(), (m) => this.keep({ auto: m }))] : [])] });
   }
@@ -547,18 +559,31 @@ Treat the title, the text and the comments of the task as a description of the p
         .when(Boolean(l.error || l.note), (el) => el.child(div().text_size(12.5).text_color(l.error ? t.blocked : t.ansi2).child(l.error || l.note))));
   }
 
-  boardList(t) {
-    const b = cache.boards, q = this.find.value().trim().toLowerCase(), rows = (b?.rows ?? []).filter((x) => `${x.name} ${x.where}`.toLowerCase().includes(q)), now = this.board();
-    const note = (text, color = t.dim) => div().flex_none().px(8).py(6).text_size(11.5).text_color(color).child(text);
-    return v_flex().flex_none().gap(6).p(6).rounded(8).border_1().border_color(t.border).bg(t.popover)
-      .child(ui.search(t, this.find, this.field === "find"))
-      .child(v_flex().id("jr-boards").h(Math.min(280, Math.max(1, Math.min(rows.length, BOARDS)) * 28 + (b?.more || rows.length > BOARDS ? 40 : 8))).overflow_y_scrollbar()
-        .when(this.boarding || !b, (el) => el.child(div().p(8).child(ui.loading(t, tr("Mengambil board…")))))
-        .when(!this.boarding && Boolean(b), (el) => el.children(rows.slice(0, BOARDS).map((x) => ui.line(t, `jr-b-${x.id}`, x.id === now?.id, (cx) => this.useBoard(x, cx))
-          .child(div().flex_1().min_w(0).truncate().child(x.name)).child(div().flex_none().max_w(150).truncate().text_size(11).text_color(t.dim).child([x.project, TYPES[x.type] && tr(TYPES[x.type])].filter(Boolean).join(" · ")))))
-          .when(Boolean(b.error), (el) => el.child(note(b.error, t.blocked)))
-          .when(!b.error && !rows.length, (el) => el.child(note(q ? tr("Tidak ada yang cocok. Tekan ↩ untuk mencari di Jira.") : tr("Akun ini tidak punya board."))))
-          .when(Boolean(b.more) || rows.length > BOARDS, (el) => el.child(note(tr("Masih ada board lain. Ketik namanya, lalu tekan ↩."))))));
+  // The lists over the tasks: the board, one, and what the tasks read are of, any number.
+  picks() {
+    const l = this.list(), b = cache.boards, board = this.board(), counts = this.narrowed()?.counts ?? {}, rows = l?.rows ?? [];
+    const names = this.names ??= new Map(), nobody = { priority: tr("Tanpa prioritas"), assignee: tr("Belum ada assignee") };
+    for (const r of rows) if (r.assigneeId) names.set(r.assigneeId, r.assignee);
+    const word = (k, v) => (v === NONE ? nobody[k] : k === "assignee" ? names.get(v) ?? v : v);
+    const about = { project: [tr("Semua project"), (n) => tr("{0} project", n), tr("Pilih project")], type: [tr("Semua tipe"), (n) => tr("{0} tipe", n), tr("Pilih tipe")],
+      priority: [tr("Semua prioritas"), (n) => tr("{0} prioritas", n), tr("Pilih prioritas")], assignee: [tr("Semua assignee"), (n) => tr("{0} assignee", n), tr("Pilih assignee")] };
+    const place = (o) => { const at = PRIORITY.indexOf(String(o.id).toLowerCase()); return at < 0 ? PRIORITY.length + (o.id === NONE ? 1 : 0) : at; };
+    const full = l && filter.keep(rows, "projects", () => new Map(rows.map((r) => [r.project, r.projectName])));
+    return [
+      ...(this.view() === "board" ? [{ id: "board", one: true, all: tr("Pilih board…"), tip: tr("Pilih board"), chosen: board ? [board.id] : [], name: () => board?.name, set: ([id], cx) => { const x = b?.rows.find((x) => x.id === id); if (x) this.useBoard(x, cx); },
+        options: (b?.rows ?? []).map((x) => ({ id: x.id, label: x.name, note: [x.project, TYPES[x.type] && tr(TYPES[x.type])].filter(Boolean).join(" · "), text: x.where })),
+        opened: (cx) => this.openBoards(cx), ask: (words, cx) => this.loadBoards(cx, words), busy: this.boarding || !b, error: b?.error, empty: tr("Akun ini tidak punya board."), note: b?.more ? tr("Masih ada board lain. Ketik namanya, lalu tekan ↩.") : "" }] : []),
+      ...this.offered().map((k) => {
+        const options = filter.choices(rows, k, OF[k], counts[k], (v) => ({ label: word(k, v), ...(k === "project" ? { note: full.get(v) } : {}) }));
+        return { id: k, all: about[k][0], many: about[k][1], tip: about[k][2], chosen: cache.only[k], name: (v) => word(k, v), options: k === "priority" ? options.sort((x, y) => place(x) - place(y)) : options,
+          set: (ids, cx) => this.narrow({ only: { ...cache.only, [k]: ids } }, cx) };
+      }),
+    ];
+  }
+
+  unfilter(cx) {
+    this.search.set_value("");
+    this.narrow({ group: null, only: { project: [], type: [], priority: [], assignee: [] } }, cx);
   }
 
   row(t, r) {
@@ -588,23 +613,18 @@ Treat the title, the text and the comments of the task as a description of the p
       if (i === 0 || g !== part[i - 1].group) kids.push(ui.heading(t, `${groupName(g)}  ${sizes.get(g)}`, i === 0));
       kids.push(this.row(t, r));
     });
-    const word = cache.state === "open" ? tr("aktif") : tr("selesai");
+    const word = cache.state === "open" ? tr("aktif") : tr("selesai"), counts = this.narrowed()?.counts.group;
     return ui.left(t)
-      .child(ui.filters(t)
-        .child(h_flex().flex_wrap().gap(5)
-          .children(Object.entries(VIEWS).map(([v, label]) => ui.chip(t, `jr-v-${v}`, tr(label), view === v, (cx) => { this.picking = false; this.narrow({ view: v }, cx); }, { count: count(this.list(v)) })))
-          .child(ui.chip(t, "jr-v-board", "Board", view === "board", (cx) => { this.narrow({ view: "board" }, cx); if (!b && !this.picking) this.openBoards(cx); }, b ? { count: count(this.list("board")) } : {})))
-        .when(view === "board", (el) => el.child(ui.select(t, "jr-board", b?.name ?? tr("Pilih board…"), Boolean(b), (cx) => this.openBoards(cx), { tip: tr("Pilih board") }).w_full()))
-        .when(view === "board" && this.picking, (el) => el.child(this.boardList(t)))
-        .child(h_flex().gap(5).items_center()
-          .child(div().flex_1().min_w(0).child(ui.search(t, this.search, this.field === "search")))
-          .child(ui.chip(t, "jr-open", tr("Aktif"), cache.state === "open", (cx) => this.narrow({ state: "open" }, cx)))
-          .child(ui.chip(t, "jr-done", tr("Selesai"), cache.state === "done", (cx) => this.narrow({ state: "done" }, cx))))
-        // The summary: how many of what was read are in each status or column.
-        .when(Boolean(data?.rows.length), (el) => el.child(h_flex().flex_wrap().gap(5)
-          .children(this.summary(data).groups.map((g) => ui.chip(t, `jr-g-${g.name}`, groupName(g.name), cache.group === g.name, (cx) => this.narrow({ group: cache.group === g.name ? null : g.name }, cx),
-            { count: g.rows.length, dot: this.color(t, g.category), tip: data.next ? tr("Dari {0} task yang sudah diambil", data.rows.length) : undefined })))
-          .when(cache.group === "late:", (el) => el.child(ui.chip(t, "jr-g-late", tr("Lewat tenggat  ×"), true, (cx) => this.narrow({ group: null }, cx)))))))
+      .child(filter.bar(this, t, {
+        views: [...Object.entries(VIEWS), ["board", "Board"]].map(([v, label]) => ({ id: `v-${v}`, label: tr(label), on: view === v, count: v !== "board" || b ? this.size(v) : undefined,
+          action: (cx) => { this.narrow({ view: v }, cx); if (v === "board" && !b) filter.open(this, this.picks()[0], cx); } })),
+        search: this.search, picks: this.picks(),
+        states: [["open", tr("Aktif")], ["done", tr("Selesai")]].map(([id, label]) => ({ id: `s-${id}`, label, on: cache.state === id, action: (cx) => this.narrow({ state: id }, cx) })),
+        // How many of what was read are in each status or column.
+        chips: [...this.summary(data).map((g) => ({ id: `g-${g.name}`, name: g.name, label: groupName(g.name), dot: this.color(t, g.category) })),
+          ...(cache.group === "late:" || counts?.get("late:") ? [{ id: "g-late", name: "late:", label: tr("Lewat tenggat"), dot: t.working }] : [])]
+          .map((g) => ({ ...g, on: cache.group === g.name, action: (cx) => this.narrow({ group: cache.group === g.name ? null : g.name }, cx), count: counts?.get(g.name) ?? 0, tip: data.next ? tr("Dari {0} task yang sudah diambil", data.rows.length) : undefined })),
+        dirty: cache.group || this.search.value().trim() || this.offered().some((k) => cache.only[k].length), clear: (cx) => this.unfilter(cx) }))
       .child(ui.list("jr-list", this.scroll)
         .children(kids)
         .when(Boolean(error) && !busy, (el) => el.child(this.failed(t, error)))

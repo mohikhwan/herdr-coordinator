@@ -27,8 +27,8 @@ export const test = () => ask("test");
 export const disconnect = () => ask("disconnect");
 export const projects = (name) => ask("projects", ...(name ? [`--name=${name}`] : []));
 export const issue = (id) => ask("issue", id);
-export const issues = (view, { project, sort, period, query }, after) => ask("issues", view, "--sort", sort, "--period", period,
-  ...(project ? ["--project", project] : []), ...(query ? [`--query=${query}`] : []), ...(after ? [`--after=${after}`] : []));
+export const issues = (view, { projects = [], sort, period, query }, after) => ask("issues", view, "--sort", sort, "--period", period,
+  ...projects.flatMap((id) => ["--project", id]), ...(query ? [`--query=${query}`] : []), ...(after ? [`--after=${after}`] : []));
 
 // Tests a connection and keeps it when it works. The token goes over a loopback socket that only
 // this call knows the key of: never in arguments (`ps` shows those) and never in a file.

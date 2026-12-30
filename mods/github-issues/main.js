@@ -12,6 +12,7 @@ import { v_flex, h_flex, InputState, TextareaState, TextView, ScrollHandle } fro
 import { spaces, panes, agents, focused, theme, hc, run, notify, window, knownAgents, checking, props, closeOverlay, shared, setShared, pickFolder, home } from "herdr";
 import * as gh from "./gh.js";
 import * as ui from "./modal.js";
+import * as filter from "./filter.js";
 import * as inbox from "./inbox-item.js";
 import { tr, mark, called } from "./i18n.js";
 import { crewed } from "./crew.js";
@@ -34,7 +35,7 @@ const PRESETS = [
 ];
 
 // Outlives the overlay, so opening it again shows the last answer at once.
-const cache = { lists: {}, details: new Map(), drafts: new Map(), clones: null, state: "open", filter: null, repo: null, key: null };
+const cache = { lists: {}, details: new Map(), drafts: new Map(), clones: null, state: "open", filter: null, status: null, repos: [], owners: [], key: null };
 
 const oneLine = (s) => (s ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
 const say = (e) => oneLine(String(e?.message ?? e)).replace(/^Error: /, "");
@@ -52,12 +53,14 @@ const ago = (ms) => { const s = span(ms); return s === tr("baru saja") ? s : tr(
 const stale = (r) => r.open && Date.now() - r.updated > STALE_DAYS * DAY;
 const relation = (r) => [r.assigned && tr("di-assign ke saya"), r.mine && tr("buatan saya"), r.mentioned && tr("menyebut saya")].filter(Boolean).join(" · ");
 
+// What a row is searched by, worked out once.
+const textOf = (r) => (r.text ??= `${r.repo}#${r.number} ${r.title} ${r.author} ${r.assignees.join(" ")} ${r.labels.map((l) => l.name).join(" ")}`.toLowerCase());
+
 export default class GitHubIssues extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
     this.limit = PAGE;
-    this.projects = false; // the project list is open
     this.targeting = false; // the worker list is open
     this.target = null; // "new:<key>" or an agent's address; null: the suggested one
     this.known = null;
@@ -76,11 +79,12 @@ export default class GitHubIssues extends View {
       field.on("focus", (_e, cx) => { this.field = name; cx.notify(); });
       field.on("blur", (_e, cx) => { if (this.field === name) this.field = null; cx.notify(); });
     }
+    filter.setup(this);
     if (checking()) return;
     this.handle.focus();
     // Others open it at one issue: "owner/name#7".
     const ask = shared("github-issues.ask");
-    if (ask) { Object.assign(cache, { key: ask, filter: null, repo: null, state: "open" }); setShared("github-issues.ask", null); }
+    if (ask) { Object.assign(cache, { key: ask, filter: null, status: null, repos: [], owners: [], state: "open" }); setShared("github-issues.ask", null); }
     this.text.set_value(cache.drafts.get(cache.key) ?? "");
     const had = cache.lists[cache.state];
     if (!had || (this.auto() && Date.now() - had.at > this.auto() * 60000)) this.load(cx);
@@ -146,30 +150,35 @@ export default class GitHubIssues extends View {
 
   rows() { return cache.lists[cache.state]?.rows ?? []; }
 
-  filters(rows) {
-    const here = this.here(), owners = new Map();
-    for (const r of rows) owners.set(r.owner, (owners.get(r.owner) ?? 0) + 1);
+  // The views over the list, and how an item stands: [id, its words, which rows, color].
+  views() {
+    const here = this.here();
     return [
       ["all", tr("Semua"), () => true],
       ["assigned", tr("Di-assign ke saya"), (r) => r.assigned],
       ["mine", tr("Buatan saya"), (r) => r.mine],
       ["mentioned", tr("Menyebut saya"), (r) => r.mentioned],
-      here && ["here", tr("Project ini"), (r) => r.repo.toLowerCase() === here],
-      cache.state === "open" && ["stale", tr("Basi {0}+ hari", STALE_DAYS), stale],
-      ...(owners.size > 1 ? [...owners].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([o]) => [`owner:${o}`, o, (r) => r.owner === o]) : []),
-    ].filter(Boolean).map(([id, label, test]) => ({ id, label, test, count: rows.filter(test).length }));
+      ...(here ? [["here", tr("Project ini"), (r) => r.repo.toLowerCase() === here]] : []),
+    ];
+  }
+  tab() { return this.views().some(([id]) => id === cache.filter) ? cache.filter : "all"; }
+  statuses() {
+    return [["stale", tr("Basi {0}+ hari", STALE_DAYS), stale, "working"]].filter(() => cache.state === "open");
+  }
+
+  // What passes everything chosen, and how many each other choice would show. `to` changes a choice: for the numbers in the header.
+  sifted(to = {}) {
+    const c = { view: this.tab(), status: cache.status, repos: cache.repos, owners: cache.owners, q: this.search.value().trim().toLowerCase(), ...to };
+    const views = this.views(), statuses = this.statuses(), test = (all, id) => all.find(([x]) => x === id)?.[2] ?? (() => true);
+    return filter.sift(this.rows(), JSON.stringify([c, this.here(), statuses.length, Math.floor(Date.now() / 3600000)]),
+      { view: test(views, c.view), status: test(statuses, c.status), repos: filter.among(c.repos, (r) => r.repo), owners: filter.among(c.owners, (r) => r.owner), words: filter.worded(c.q, textOf) },
+      { view: (r) => views.filter(([, , is]) => is(r)).map(([id]) => id), status: (r) => statuses.filter(([, , is]) => is(r)).map(([id]) => id), repos: (r) => r.repo, owners: (r) => r.owner });
   }
 
   // What the list shows, in groups when nothing narrower was asked for.
-  shown(rows = this.rows(), filters = this.filters(rows)) {
-    const q = this.search.value().trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const test = (filters.find((f) => f.id === cache.filter) ?? filters[0]).test;
-    const hit = rows.filter((r) => test(r) && (!cache.repo || r.repo === cache.repo) && (!q.length || (() => {
-      const text = `${r.repo}#${r.number} ${r.title} ${r.author} ${r.assignees.join(" ")} ${r.labels.map((l) => l.name).join(" ")}`.toLowerCase();
-      return q.every((w) => text.includes(w));
-    })()));
-    const rank = (r) => (r.assigned ? 0 : r.mine ? 1 : 2);
-    return cache.filter && cache.filter !== "all" ? hit : [0, 1, 2].flatMap((n) => hit.filter((r) => rank(r) === n));
+  shown() {
+    const hit = this.sifted().rows, rank = (r) => (r.assigned ? 0 : r.mine ? 1 : 2);
+    return this.tab() !== "all" || cache.status ? hit : [0, 1, 2].flatMap((n) => hit.filter((r) => rank(r) === n));
   }
 
   issue() { return this.rows().find((r) => r.key === cache.key) ?? null; }
@@ -211,7 +220,6 @@ export default class GitHubIssues extends View {
   narrow(change, cx) {
     Object.assign(cache, change);
     this.limit = PAGE;
-    this.projects = false;
     if (change.state && !cache.lists[cache.state]) { this.error = ""; this.choose(null, cx); this.load(cx); }
     else this.settle(cx);
     const list = this.shown(), at = list.findIndex((r) => r.key === cache.key);
@@ -305,7 +313,8 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
   key(e, cx) {
     const m = e.modifiers ?? {};
     if (e.key === "escape") {
-      if (this.targeting || this.projects) this.targeting = this.projects = false;
+      if (filter.opened(this)) filter.close(this, cx);
+      else if (this.targeting) this.targeting = false;
       else if (this.field) this.handle.focus();
       else this.close_();
     } else if (this.field || m.platform || m.control || m.alt) return;
@@ -326,7 +335,7 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
 
   // --- drawing ---
 
-  group(r) { return cache.filter && cache.filter !== "all" ? null : r.assigned ? tr("Di-assign ke saya") : r.mine ? tr("Buatan saya") : tr("Lainnya"); }
+  group(r) { return cache.status || this.tab() !== "all" ? null : r.assigned ? tr("Di-assign ke saya") : r.mine ? tr("Buatan saya") : tr("Lainnya"); }
 
   // The place of a row among the list's children, group headings included.
   child(list, at) {
@@ -337,9 +346,12 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
 
   labels(t, labels) { return labels.map((l) => ui.pill(t, l.name, /^[0-9a-f]{6}$/i.test(l.color ?? "") ? `#${l.color}` : t.dim)); }
 
-  head(t, rows, filters) {
-    const had = cache.lists[cache.state], n = (id) => filters.find((f) => f.id === id)?.count ?? 0, busy = this.loading === cache.state;
-    const stat = (id, label, color = t.foreground) => ui.stat(t, `gi-stat-${id}`, label, had ? String(n(id)) : "–", (cache.filter ?? "all") === id, (cx) => this.narrow({ filter: id }, cx), color);
+  head(t, rows) {
+    const had = cache.lists[cache.state], n = (id) => this.sifted({ view: id, status: null, repos: [], owners: [], q: "" }).rows.length, busy = this.loading === cache.state;
+    const stat = (id, label, color = t.foreground) => {
+      const to = this.statuses().some(([s]) => s === id) ? { view: "all", status: id } : { view: id, status: null };
+      return ui.stat(t, `gi-stat-${id}`, label, had ? String(this.sifted(to).rows.length) : "–", this.tab() === to.view && cache.status === to.status, (cx) => this.narrow({ filter: to.view, status: to.status }, cx), color);
+    };
     const word = cache.state === "open" ? tr("terbuka") : tr("tertutup");
     return ui.header(t, { title: "Issues", error: Boolean(this.error),
       sub: had && tr("{0} · {1} buatan Anda", n("assigned") ? tr("{0} di-assign ke Anda", n("assigned")) : tr("Tidak ada yang di-assign ke Anda"), n("mine")),
@@ -349,13 +361,30 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
         [ui.auto(t, "gi-auto", AUTO, this.auto(), (m) => this.keep({ auto: m }))])] });
   }
 
-  projectList(t, rows) {
-    const count = new Map();
-    for (const r of rows) count.set(r.repo, (count.get(r.repo) ?? 0) + 1);
-    const list = [[null, rows.length], ...[...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))];
-    return ui.menu(t, "gi-projects", Math.min(290, list.length * 28 + 10))
-      .children(list.map(([repo, n]) => ui.line(t, `gi-pr-${repo ?? ""}`, repo === cache.repo, (cx) => this.narrow({ repo }, cx))
-        .child(div().flex_1().min_w(0).truncate().child(repo ?? tr("Semua project"))).child(div().flex_none().text_color(t.dim).child(String(n)))));
+  // The lists over the rows. The owners (organizations and people) only when there are several.
+  picks(counts) {
+    const rows = this.rows(), short = new Map(rows.map((r) => [r.repo, r]));
+    const owners = filter.choices(rows, "owners", (r) => r.owner, counts.owners, (o) => ({ label: o }));
+    return [
+      { id: "project", all: tr("Semua project"), many: (n) => tr("{0} project", n), tip: tr("Pilih project"), icon: ICON("folder"), chosen: cache.repos, name: (repo) => repo.split("/").pop(), set: (repos, cx) => this.narrow({ repos }, cx),
+        options: filter.choices(rows, "repos", (r) => r.repo, counts.repos, (repo) => ({ label: short.get(repo).short, note: short.get(repo).owner, text: repo })) },
+      ...(owners.length > 1 || cache.owners.length ? [{ id: "owner", all: tr("Semua pemilik"), many: (n) => tr("{0} pemilik", n), tip: tr("Pilih pemilik: organisasi atau akun"), chosen: cache.owners, set: (owners, cx) => this.narrow({ owners }, cx), options: owners }] : []),
+    ];
+  }
+
+  unfilter(cx) {
+    this.search.set_value("");
+    this.narrow({ filter: null, status: null, repos: [], owners: [] }, cx);
+  }
+
+  filters(t) {
+    const { counts } = this.sifted(), view = this.tab(), had = Boolean(cache.lists[cache.state]);
+    return filter.bar(this, t, {
+      views: this.views().map(([id, label]) => ({ id: `v-${id}`, label, on: view === id, action: (cx) => this.narrow({ filter: id }, cx), count: had ? counts.view.get(id) ?? 0 : "–" })),
+      search: this.search, picks: this.picks(counts),
+      states: [["open", tr("Terbuka")], ["closed", tr("Tertutup"), tr("Yang terakhir ditutup, maksimal 100 per pencarian")]].map(([id, label, tip]) => ({ id: `s-${id}`, label, tip, on: cache.state === id, action: (cx) => this.narrow({ state: id, status: null }, cx) })),
+      chips: this.statuses().filter(([id]) => cache.status === id || counts.status.get(id) || id === "stale").map(([id, label, , color]) => ({ id: `g-${id}`, label, dot: t[color], on: cache.status === id, action: (cx) => this.narrow({ status: cache.status === id ? null : id }, cx), count: counts.status.get(id) ?? 0 })),
+      dirty: view !== "all" || cache.status || cache.repos.length || cache.owners.length || this.search.value().trim(), clear: (cx) => this.unfilter(cx) });
   }
 
   row(t, r) {
@@ -369,8 +398,8 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
       .child(ui.aside(t).child(ago(r.updated)).when(r.comments > 0, (el) => el.child(tr("{0} komentar", r.comments))).when(r.prCount > 0, (el) => el.child(div().text_color(t.ansi5).child(`${r.prCount} PR`))));
   }
 
-  left(t, rows, filters) {
-    const list = this.shown(rows, filters), kids = [];
+  left(t) {
+    const list = this.shown(), kids = [];
     list.slice(0, this.limit).forEach((r, i) => {
       const g = this.group(r);
       if (g && (i === 0 || g !== this.group(list[i - 1]))) kids.push(ui.heading(t, `${g}  ${list.filter((x) => this.group(x) === g).length}`, i === 0));
@@ -378,14 +407,7 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
     });
     const had = cache.lists[cache.state];
     return ui.left(t)
-      .child(ui.filters(t)
-        .child(ui.wrap(filters.map((f) => ui.chip(t, `gi-f-${f.id}`, f.label, (cache.filter ?? "all") === f.id, (cx) => this.narrow({ filter: f.id }, cx), { count: f.count }))))
-        .child(ui.search(t, this.search, this.field === "search"))
-        .child(h_flex().gap(5).items_center()
-          .child(ui.select(t, "gi-project", cache.repo ?? tr("Semua project"), Boolean(cache.repo), () => { this.projects = !this.projects; }, { before: [svg(ICON("folder")).size(12).flex_none()] }).flex_1())
-          .child(ui.chip(t, "gi-open", tr("Terbuka"), cache.state === "open", (cx) => this.narrow({ state: "open" }, cx)))
-          .child(ui.chip(t, "gi-closed", tr("Tertutup"), cache.state === "closed", (cx) => this.narrow({ state: "closed", ...(cache.filter === "stale" ? { filter: null } : {}) }, cx), { tip: tr("Yang terakhir ditutup, maksimal 100 per pencarian") })))
-        .when(this.projects, (el) => el.child(this.projectList(t, rows))))
+      .child(this.filters(t))
       .child(ui.list("gi-list", this.scroll)
         .when(!had && !this.error, (el) => el.child(ui.loading(t, tr("Mengambil issue…"))))
         .when(!had && Boolean(this.error) && !this.loading, (el) => el.child(ui.failed(t, this.error, ui.button(t, "gi-again", tr("Coba lagi"), (cx) => this.load(cx)))))
@@ -444,12 +466,12 @@ ${row.comments ? `Then its comments: gh issue view ${row.number} -R ${row.repo} 
   }
 
   render() {
-    const t = theme(), rows = this.rows(), filters = this.filters(rows), r = this.issue();
+    const t = theme(), rows = this.rows(), r = this.issue();
     return ui.root(t).id(MOD)
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .child(this.head(t, rows, filters))
+      .child(this.head(t, rows))
       .child(h_flex().flex_1().min_h(0).items_stretch()
-        .child(this.left(t, rows, filters))
+        .child(this.left(t))
         .child(v_flex().flex_1().min_w(0).h_full().min_h(0)
           .when(Boolean(r), (el) => el.child(this.detail(t, r)).child(this.composer(t, r)))
           .when(!r, (el) => el.child(ui.blank(ui.none(t, this.loading || this.error ? "" : tr("Pilih issue di kiri.")))))));
