@@ -1,0 +1,26 @@
+// English for the Indonesian texts of this folder (see i18n.js). Between the braces: plain JSON, sync.py reads it.
+export default {
+  "Jam": "Clock",
+  "Pomodoro": "Pomodoro",
+  "Stopwatch": "Stopwatch",
+  "Pomodoro · Kerja": "Pomodoro · Work",
+  "Pomodoro · Istirahat": "Pomodoro · Break",
+  "Lipat": "Collapse",
+  "Buka": "Show",
+  "Mulai": "Start",
+  "Jeda": "Pause",
+  "Ulang dari awal": "Start over",
+  "Lewati ke istirahat": "Skip to the break",
+  "Lewati ke kerja": "Skip to work",
+  "selesai {0}": "ends {0}",
+  "sejak {0}": "since {0}",
+  "dijeda": "paused",
+  "{0} selesai": "{0} done",
+  "Kerja {0} menit, istirahat {1} menit. Klik untuk mengganti; hitungannya mulai dari awal.": "{0} minutes of work, {1} of break. Click to change; the count starts over.",
+  "Waktu kerja selesai": "Work time is over",
+  "Istirahat selesai": "The break is over",
+  "Istirahat {0} menit dimulai.": "A break of {0} minutes has started.",
+  "Kerja {0} menit dimulai.": "{0} minutes of work have started.",
+  "Istirahat {0} menit siap dimulai.": "A break of {0} minutes is ready to start.",
+  "Kerja {0} menit siap dimulai.": "{0} minutes of work are ready to start."
+};

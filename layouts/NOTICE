@@ -4,7 +4,7 @@ which is itself a modified copy of the `main` layout of Herdr (https://herdr.dev
 under the Apache License, Version 2.0, and so is herdr-coordinator.json. The license and the NOTICE of
 Herdr Power Tools are in ../patches/LICENSE-herdr-powertools and ../patches/NOTICE-herdr-powertools.
 
-Changes: the workers' block in the sidebar, a Worker panel, the quotas and the language menu in the
+Changes: the workers' block and a clock in the sidebar, a Worker panel, the quotas and the language menu in the
 bottom row, no usage block in the sidebar, the agents list hidden, no back and forward buttons in the
 bottom row (their keys still work), options for the quotas and the top-right buttons, and a title and
 picture of its own.
