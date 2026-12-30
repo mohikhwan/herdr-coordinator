@@ -36,9 +36,12 @@ A coordinator follows [`COORDINATOR.md`](mods/workers/COORDINATOR.md). To use yo
 
 ### Slack
 
-Your DMs, and the threads that mention you, that you follow or that you started, with what is unread and what still needs an answer. Open a conversation in Slack, or send it to the Inbox. This menu only reads: it sends no messages or reactions and marks nothing as read.
+Your DMs, and the threads that mention you, that you follow or that you started, with what is unread and what still needs an answer. Messages are shown newest first. This menu only reads: it sends no messages or reactions and marks nothing as read.
 
-![Slack: conversations that need attention on the left, the selected thread on the right](docs/screenshots/slack.png)
+- **DMs:** the number counts every DM in Slack's list, except those found to have no messages. The tab starts with the 8 newest, and **Load more** adds 8 at a time. Older unread ones that were found are listed above them.
+- **Send to Inbox:** tick the messages you want, up to 30 per item; the newest one is ticked at first. A preview shows what goes in, oldest first, and marks messages that are cut because the item gets too long. Messages in an open Inbox item are marked and can't be picked again, but others from the same thread or DM can become a new item.
+
+![Slack: conversations that need attention on the left, the selected thread on the right with two messages ticked for the Inbox](docs/screenshots/slack.png)
 
 ### Jira
 
@@ -150,7 +153,7 @@ If everything applies, run the loop again without `--dry-run`, then follow the i
 This repo contains no personal data or tokens. When you use the mods:
 
 - **Slack, Jira and Sentry:** the tokens are kept only in the macOS Keychain (`herdr-app-slack`, `herdr-app-jira`, `herdr-app-sentry`). The address and account name, and your email for Jira, are kept in `connection.json` under `~/.config/herdr-app/slack/`, `jira/` and `sentry/`. **Disconnect** on the connection screen removes the token.
-- **Slack messages** are not written to disk, except the excerpt of the last message when you send a conversation to the Inbox. `slack/limits.json` only holds how long Slack asked to wait.
+- **Slack messages** are not written to disk, except the ones you tick and send to the Inbox: their text, author, time, link and the names of attached files are kept in the Inbox item, with the name of the DM or channel. `slack/limits.json` only holds how long Slack asked to wait.
 - **Sentry events** can hold data about your users. The menu leaves out users, requests, headers, cookies, breadcrumbs and local variables, masks what looks personal or secret in the rest, and writes no event to disk. Masking can miss things.
 - **What you send to a worker** goes to that agent's provider, like anything else you type to it.
 - **Weather:** nothing is requested until you search for a city. Then the name you typed and the city's rounded coordinates go to [Open-Meteo](https://open-meteo.com). Your location is never detected.
