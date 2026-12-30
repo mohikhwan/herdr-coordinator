@@ -12,7 +12,7 @@ All names, projects, tickets, messages and accounts in the screenshots are made 
 
 ### Inbox
 
-A list of things waiting for you: to-dos, replies, reviews and decisions. You can write items yourself, or agents can add them with `inbox.py`. Each item has a status (Todo, In progress, Waiting, Done) and labels that you make yourself. Send an item to a worker, and the worker reports on that same item; only you mark it as done. Search, sort, and filter by several labels, kinds or sources at once. The Inbox button shows the number of open items.
+A list of things waiting for you: to-dos, replies, reviews and decisions. You can write items yourself, or agents can add them with `inbox.py`. Each item has a status (Todo, In progress, Waiting, Done) and labels that you make yourself. Send an item to a worker, and the worker reports on that same item; only you mark it as done. Search, or filter by kind, status and one or more labels. The Inbox button shows the number of open items.
 
 ![Inbox: a list of items on the left, the selected item with its status, notes and history on the right](docs/screenshots/inbox.png)
 
