@@ -6,6 +6,7 @@ All of it is drawn here, from no other source. Run it after a change; the pictur
 One look for everything: 30 degrees, light from above on the left (top lightest, then the left face,
 the right one darkest), and the colors in PALETTE.
 """
+import math
 import random
 from pathlib import Path
 
@@ -87,25 +88,25 @@ def robot(p):
 def coins(p):
     gold = PALETTE["gold"]
     for i in range(3):
-        p.disc(3.5, -4.5, i * 3.6, 5.2, 3, gold)
+        p.disc(3.2, -4.2, i * 3.1, 4.7, 2.6, gold)
     for i in range(5):
-        p.disc(-4.5, 1.5, i * 3.6, 5.2, 3, gold)
+        p.disc(-4.2, 1.2, i * 3.1, 4.7, 2.6, gold)
     for i in range(2):
-        p.disc(4.2, 5.2, i * 3.6, 5.2, 3, gold)
+        p.disc(3.8, 4.8, i * 3.1, 4.7, 2.6, gold)
 
 
 def review(p):
-    p.box(-9, -2, 0, 18, 3.5, 24, PALETTE["cream"])
+    p.box(-8, -2, 0, 16, 3.2, 20, PALETTE["cream"])
     red, green, grey = PALETTE["coral"], PALETTE["green"], PALETTE["slate"]
-    for z, w, c in ((19, 9, grey), (14.5, 13, red), (10, 11, green), (5.5, 13.5, green)):
-        p.left(-6.8, 1.5, z, w, 2.6, c)
-    p.box(4, 4, 0, 6, 6, 6, green)
+    for z, w, c in ((15.6, 8, grey), (11.8, 11.5, red), (8, 9.6, green), (4.2, 12, green)):
+        p.left(-6, 1.2, z, w, 2.2, c)
+    p.box(3.8, 3.8, 0, 5.2, 5.2, 5.2, green)
 
 
 def issue(p):
-    p.box(-9, -9, 0, 18, 18, 18, PALETTE["coral"])
-    p.left(-2.4, 9, 7.4, 4.8, 8.4, "#ffffff")
-    p.left(-2.4, 9, 2.2, 4.8, 3.6, "#ffffff")
+    p.box(-7.5, -7.5, 0, 15, 15, 15, PALETTE["coral"])
+    p.left(-2, 7.5, 6, 4, 7, "#ffffff")
+    p.left(-2, 7.5, 1.8, 4, 3, "#ffffff")
 
 
 for name, draw in (("workers", robot), ("cost", coins), ("review", review), ("issue", issue)):
@@ -136,22 +137,27 @@ def cloud(p, x, y, z, color, size=1.0):
 
 
 def town(p, lit, seed):
-    pick = random.Random(seed)
+    """The block, in what is behind the road and what is in front of it (a car drives in between), and some
+    windows that go on and off."""
+    pick, front, blink = random.Random(seed), Pen(*p.o, p.s, p.tint, p.grey), Pen(*p.o, p.s, p.tint, p.grey)
     p.box(-30, -30, -5, 60, 60, 5, "#8d7b68")
     p.face([(-30, -30, 0), (30, -30, 0), (30, 30, 0), (-30, 30, 0)], GREEN, 1.0)
     p.face([(-30, 2, 0), (30, 2, 0), (30, 8, 0), (-30, 8, 0)], "#7d8794", 1.0)
     p.face([(2, -30, 0), (8, -30, 0), (8, 30, 0), (2, 30, 0)], "#7d8794", 1.0)
 
-    def house(x, y, w, d, h, color):
+    def house(x, y, w, d, h, color, p=p):
         p.box(x, y, 0, w, d, h, color)
         glass = p.light("#33506e", .9)
         for z in range(4, int(h) - 3, 6):
             for i in range(int((w - 2) // 5)):
-                p.left(x + 2 + i * 5, y + d, z, 2.8, 3.2, "#ffd77a" if pick.random() < lit else glass)
+                on = pick.random() < lit
+                p.left(x + 2 + i * 5, y + d, z, 2.8, 3.2, "#ffd77a" if on else glass)
+                if lit and not on and p is not front and len(blink.out) < 5:
+                    blink.left(x + 2 + i * 5, y + d, z, 2.8, 3.2, "#ffd77a")
             for i in range(int((d - 2) // 5)):
                 p.right(x + w, y + 2 + i * 5, z, 2.8, 3.2, "#f3bd5c" if pick.random() < lit else glass)
 
-    def tree(x, y):
+    def tree(x, y, p=p):
         p.box(x, y, 0, 1.6, 1.6, 3, "#7a5a3c")
         p.box(x - 2, y - 2, 3, 5.6, 5.6, 7, "#3f8f58")
 
@@ -161,10 +167,16 @@ def town(p, lit, seed):
     house(-27, -11, 12, 12, 17, PALETTE["gold"])
     tree(-8, -8)
     house(12, -10, 13, 11, 14, PALETTE["coral"])
-    tree(-24, 14)
-    house(-15, 11, 14, 14, 11, PALETTE["cream"])
-    tree(13, 13)
-    tree(21, 20)
+    tree(-24, 14, front)
+    house(-15, 11, 14, 14, 11, PALETTE["cream"], front)
+    tree(13, 13, front)
+    tree(21, 20, front)
+    return front.out, blink.out
+
+
+def car(p):
+    p.box(-30, 3.4, .6, 5.4, 2.8, 1.8, PALETTE["coral"])
+    p.box(-28.8, 3.7, 2.4, 3, 2.2, 1.5, PALETTE["cream"])
 
 
 def scene(time, weather):
@@ -173,7 +185,7 @@ def scene(time, weather):
     if grey:
         top, low = mix(top, grey, share), mix(low, mix(grey, "#0c1330", .35) if time == "night" else grey, share)
         lit = max(lit, .35 if weather == "cloudy" else .6)
-    out, seed = [], random.Random(f"{time}{weather}")
+    out, glow, seed = [], [], random.Random(f"{time}{weather}")
     # The card is `top` all over; the glow over the horizon starts right of the text's edge, so that the
     # card's left corners stay clean however narrow it is.
     out.append(f'<rect width="{W}" height="{H}" fill="url(#s)" mask="url(#m)"/>')
@@ -182,33 +194,49 @@ def scene(time, weather):
             f'<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="{W}" height="{H}"><rect width="{W}" height="{H}" fill="url(#f)"/></mask>'
             '<radialGradient id="g"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>')
     if time == "night" and weather in ("clear", "cloudy"):
-        for _ in range(26 if weather == "clear" else 8):
+        for i in range(26 if weather == "clear" else 8):
             x, y = seed.uniform(60, 316), seed.uniform(4, 46)
-            out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{seed.uniform(.4, .95):.2f}" fill="#fff" opacity="{(x - 40) / 330:.2f}"/>')
+            (glow if i % 3 == 0 else out).append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{seed.uniform(.4, .95):.2f}" fill="#fff" opacity="{(x - 40) / 330:.2f}"/>')
     if weather in ("clear", "cloudy"):
         x, y, r, color = {"morning": (226, 42, 9, "#ffd9a0"), "noon": (226, 16, 8.5, "#fff0b0"), "evening": (227, 50, 9.5, "#ffb46b"), "night": (226, 17, 7.5, "#eef2ff")}[time]
-        out.append(f'<circle cx="{x}" cy="{y}" r="{r * 2.6}" fill="url(#g)" opacity="{.8 if weather == "clear" else .4}"/><circle cx="{x}" cy="{y}" r="{r}" fill="{color}" opacity="{1 if weather == "clear" else .75}"/>')
+        glow.append(f'<circle cx="{x}" cy="{y}" r="{r * 2.9}" fill="url(#g)" opacity="{.9 if weather == "clear" else .5}"/>')
+        out.append(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{color}" opacity="{1 if weather == "clear" else .75}"/>')
         if time == "night":
             out.append(f'<circle cx="{x + 3.4}" cy="{y - 2.2}" r="{r - 1}" fill="{mix(top, low, .2)}"/>')
     p = Pen(267, 53, .82, [c * dim for c in tint], share * .45)
-    town(p, lit, time)
+    front, blink = town(p, lit, time)
     out += p.out
+    ride = Pen(*p.o, p.s, p.tint, p.grey)
+    car(ride)
     sky = Pen(0, 0, 1, [1, 1, 1] if time != "night" else [.6, .65, .85], .2)
     color = {"clear": "#eef3fa", "cloudy": "#d5dce6", "rain": "#93a0b2", "storm": "#5d6679"}[weather]
     places = {"clear": [(252, 16, .55)], "cloudy": [(232, 27, 1.0), (262, 15, .8), (297, 30, .95)], "rain": [(230, 21, 1.0), (258, 14, 1.05), (288, 20, 1.1)], "storm": [(228, 20, 1.15), (256, 14, 1.2), (286, 19, 1.25)]}[weather]
-    if weather in ("rain", "storm"):
-        for _ in range(48 if weather == "rain" else 75):
-            x, y = seed.uniform(165, 322), seed.uniform(18, 80)
-            size = seed.uniform(5, 9)
-            out.append(f'<path d="M{x:.1f} {y:.1f}l{-size * .32:.1f} {size:.1f}" stroke="#cfe2ff" stroke-width="1" stroke-linecap="round" opacity="{min(.6, (x - 160) / 90):.2f}"/>')
-    if weather == "storm":
-        out.append('<path d="M232 22L223 42H230L225 60L241 36H233L239 22Z" fill="#ffe27a"/>')
     for x, y, size in places:
         sky.o = (x, y)
         cloud(sky, -7 * size, -4 * size, 0, color, size)
-    out += sky.out
-    save(f"{time}-{weather}", W, H, out, defs)
+    for part, body in (("back", out), ("glow", glow), ("blink", blink), ("car", ride.out), ("front", front), ("clouds", sky.out)):
+        if body:
+            save(f"{time}-{weather}-{part}", W, H, body, defs if part in ("back", "glow") else "")
     return [top, low]
+
+
+# Rain falls because a big ring of drops turns slowly around a point far left above the picture: what passes by
+# falls, a little to the left. One color, so the app can tint and turn it (`.spin`). Thinner towards the text.
+RING, HUB = 800, (-71, -60)
+
+
+def rain(name, drops):
+    pick, groups = random.Random(name), {}
+    for _ in range(drops):
+        r, a, size = math.sqrt(pick.uniform(232 ** 2, 398 ** 2)), pick.uniform(0, 2 * math.pi), pick.uniform(3.5, 6.5)
+        x, y = RING / 2 + r * math.cos(a), RING / 2 + r * math.sin(a)
+        groups.setdefault(min(6, max(1, int((r - 232) / 13))), []).append(f"M{x:.1f} {y:.1f}l{-math.sin(a) * size:.1f} {math.cos(a) * size:.1f}")
+    save(name, RING, RING, [f'<path d="{"".join(d)}" stroke="#000" stroke-width="1" stroke-linecap="round" fill="none" opacity="{g * .065:.2f}"/>' for g, d in sorted(groups.items())])
+
+
+rain("rain", 800)
+rain("storm", 1300)
+save("bolt", W, H, ['<rect width="320" height="84" fill="#dfe8ff" opacity=".08"/><path d="M232 22L223 42H230L225 60L241 36H233L239 22Z" fill="#ffe27a"/>'])
 
 
 def contrast(color):

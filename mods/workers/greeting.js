@@ -6,9 +6,10 @@
 // its coordinates to one decimal (about 10 km). No city: no request at all. Never guess either one.
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { shared, setShared } from "herdr";
+import { shared, setShared, window } from "herdr";
 import { CHROME, chip, primary } from "./parts.js";
 import { SKIES } from "./skies.js";
+import { calmly } from "./busy.js";
 import { tr, mark, lang } from "./i18n.js";
 
 const FIND = "https://geocoding-api.open-meteo.com/v1/search", NOW = "https://api.open-meteo.com/v1/forecast";
@@ -129,13 +130,31 @@ function settings(view, t) {
     .child(h_flex().justify_end().child(primary(t, "wg-done", tr("Selesai"), true, (_e, cx) => done(view, cx))));
 }
 
+// The town, in layers from art/make.py, and what moves in it: clouds, a car, the sun's or the stars' glow, windows,
+// rain and lightning. All of it Herdr's own motion, only while the panel is drawn and the person is in this window.
+const RAIN = { size: 800, x: -71, y: -60 }; // make.py's RING and HUB
+export function town(time, scene, still = calmly() || window()?.active === false) {
+  const wet = scene === "rain" || scene === "storm", dark = time === "night" || time === "evening" || scene !== "clear", key = `${time}-${scene}`;
+  const layer = (part) => image(`mods/workers/art/${part}.svg`).absolute().left(0).top(0).w(PICTURE.width).h(PICTURE.height);
+  const move = (el, side, from, to, period) => (still ? el : el.loop(side, { from, to, period }));
+  return div().absolute().right(0).bottom(0).w(PICTURE.width).h(PICTURE.height).overflow_hidden().rounded(8)
+    .child(layer(`${key}-back`).rounded(8))
+    .when(!wet, (el) => el.child(move(layer(`${key}-glow`), "opacity", .35, 1, 4200)))
+    .when(dark && !still, (el) => el.child(move(layer(`${key}-blink`), "opacity", -20, 20, 13000)))
+    .when(!still, (el) => el.child(move(move(layer(`${key}-car`), "left", 0, 39, 15000), "top", 0, 22.5, 15000)))
+    .child(layer(`${key}-front`))
+    .when(wet, (el) => el.child(((r) => (still ? r : r.spin(scene === "storm" ? 28000 : 42000)))(svg(`mods/workers/art/${scene}.svg`).absolute().left(RAIN.x - RAIN.size / 2).top(RAIN.y - RAIN.size / 2).size(RAIN.size).text_color("#cfe2ff"))))
+    .when(scene === "storm", (el) => el.child(move(layer("bolt"), "opacity", -60, .9, 9000)))
+    .child(move(layer(`${key}-clouds`), "left", -5, 6, 11000));
+}
+
 export function greeting(view, t) {
   const now = clock(), time = timeOf(now.getHours()), { name, city } = kept(), w = weather(), [scene, word] = w ? weatherOf(w.code) : ["clear", ""];
   const say = lang(), hello = tr(HELLO[time]);
   const date = `${DAYS[say][now.getDay()]}, ${now.getDate()} ${MONTHS[say][now.getMonth()]} ${now.getFullYear()}`;
   return v_flex().flex_none().w_full().gap(6)
     .child(div().relative().w_full().min_h(PICTURE.height).overflow_hidden().rounded(8).bg(SKIES[`${time}-${scene}`])
-      .child(image(`mods/workers/art/${time}-${scene}.svg`).absolute().right(0).bottom(0).w(PICTURE.width).h(PICTURE.height).rounded(8))
+      .child(town(time, scene))
       // The colors here are the picture's, not the theme's: the card looks the same on dark and light.
       .child(v_flex().w_full().min_h(PICTURE.height).justify_center().pl(12).pr(100).py(8).gap(3).text_color("#ffffff")
         .child(div().text_size(14.5).line_height(1.25).font_semibold().child(name ? `${hello}, ${name}` : hello))

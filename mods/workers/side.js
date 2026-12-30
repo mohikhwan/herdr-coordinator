@@ -1,8 +1,9 @@
 // The sidebar: the coordinators, always in sight, a line, then every worker and every other agent under its project group.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { run, shared, setShared, setAgentOrder, openOverlay, layout, focused, notify } from "herdr";
-import { cache, roster, share, tint, span, node, said, groupName, choose, panel, tracker, say } from "./data.js";
+import { run, shared, setShared, setAgentOrder, openOverlay, layout, focused, panes, notify } from "herdr";
+import { scene } from "./busy.js";
+import { cache, roster, tally, share, tint, span, node, said, groupName, choose, panel, tracker, say } from "./data.js";
 import { badge, number, phase, decision, icon, crest, owner, pulse, tool, CHROME, waiting, agentName, WORDS } from "./parts.js";
 import { tr, retell } from "./i18n.js";
 
@@ -59,13 +60,23 @@ function publish(view, bosses, workers) {
   if (text !== JSON.stringify(shared("workers.crew") ?? null)) setShared("workers.crew", crew);
 }
 
+// The one agent whose tab is open: of the terminal with the keyboard, else (it is in a shell or a file beside
+// it) the first one with a pane in the tab. Only its card looks chosen; none does in a tab without an agent.
+function opened(all) {
+  const at = focused(), has = (terminal) => Boolean(terminal) && all.some((w) => w.live && w.terminal === terminal);
+  return has(at?.terminal) ? at.terminal : at?.tab ? panes().find((p) => p.tab === at.tab && has(p.terminal))?.terminal ?? null : null;
+}
+// The chosen card: a line around it and a wash, both in the accent color. The others are plain, and the pointer only makes one lighter.
+const chosen = (t, on) => (el) => (on ? el.border_1().border_color(t.accent).bg(`${t.accent.slice(0, 7)}2e`) : el.border_1().border_color(`${t.surface.slice(0, 7)}00`).bg(t.surface).hover((s) => s.bg(t.hover)));
+
 export function side(view, t, cx) {
   const asked = shared("workers.reveal");
   if (asked && asked !== view.revealed && Date.now() - asked < 2000) cx.timer.after(500, () => panel());
   view.revealed = asked;
-  const { bosses, workers, others } = roster(), hide = shared("names.hidden") === true, here = focused()?.terminal, several = bosses.length > 1;
+  const { bosses, workers, others } = roster(), hide = shared("names.hidden") === true, here = opened([...bosses, ...workers, ...others]), several = bosses.length > 1;
   const wide = node(layout(), "sidebar")?.size?.px ?? 999, rail = wide < 160;
   cx.timer.after(0, () => publish(view, bosses, workers));
+  scene(tally({ bosses, workers }).active, cx); // the robot's session goes on while the panel is closed
   // A finished worker whose terminal is closed is on the board, not here.
   const cards = [...workers.filter((w) => w.live || w.status !== "complete"), ...others];
   const groups = new Map();
@@ -79,7 +90,7 @@ export function side(view, t, cx) {
   const menu = (w) => (_e, cx) => { cx.stop_propagation(); if (w.live) openOverlay({ mod: "mark-agents-unread", kind: "popup", width: 210, height: 120, props: { menu: { address: w.terminal } } }); };
   const hidden = (c) => (hide ? `${tr("MANDOR")} ${c.id.slice(1)}` : c.name), start = (c) => (_e, cx) => (c.live ? visit(c) : cx.spawn((cx) => startCoordinator(view, cx, c)));
   const cell = (w, click, tip, picture, asks = false) => h_flex().id(`wk-r-${w.key}`).relative().size(30).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
-    .when(here === w.terminal && Boolean(w.live), (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).tooltip(tip).on_click(click).child(picture)
+    .map((el) => (here === w.terminal && w.live ? el.border_1().border_color(t.accent).bg(`${t.accent.slice(0, 7)}2e`) : el.hover((s) => s.bg(t.hover)))).tooltip(tip).on_click(click).child(picture)
     .when(asks || Boolean(w.decision) || w.state === "blocked", (el) => el.child(div().absolute().top(3).right(3).size(7).rounded(4).bg(t.blocked)));
   const line = () => div().flex_none().h(1).bg(t.border);
   if (rail) return v_flex().id("wk-rail").size_full().min_h(0).items_center().pt(6).gap(4)
@@ -94,9 +105,9 @@ export function side(view, t, cx) {
     const { mine, active, waits } = share(c, workers), on = Boolean(c.live) && here === c.terminal;
     const count = div().flex_none().text_size(10.5).text_color(t.dim).tooltip(tr("Buruh aktif dari semua buruhnya")).id(`wk-n-${c.id}`).child(`${active}/${mine.length}`);
     const word = view.starting === c.id ? tr("Membuka…") : c.live ? tr(WORDS[c.state] ?? c.state) : tr("Klik untuk memulai");
-    return h_flex().id(`wk-c-${c.id}`).flex_none().w_full().items_stretch().rounded(7).overflow_hidden().cursor_pointer().bg(on ? t.selected : t.raised).hover((s) => s.bg(t.hover)).tooltip(`${hidden(c)} · ${agentName(c)} · ${word}`)
+    return h_flex().id(`wk-c-${c.id}`).flex_none().w_full().items_stretch().rounded(7).overflow_hidden().cursor_pointer().map(chosen(t, on)).tooltip(`${hidden(c)} · ${agentName(c)} · ${word}`)
       .on_click(start(c)).on_mouse_down("right", menu(c))
-      .child(div().w(2).flex_none().bg(waits ? t.blocked : on ? t.accent : t[tint(c.id)]))
+      .child(div().w(on ? 3 : 2).flex_none().bg(waits ? t.blocked : on ? t.accent : `${t[tint(c.id)].slice(0, 7)}66`))
       .child(v_flex().flex_1().min_w(0).px(8).py(flat ? 5 : 6).gap(3)
         .child(h_flex().gap(7).items_center().child(crest(t, c)).child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(c.live ? t.foreground : t.muted).child(hidden(c)))
           .when(waits > 0, (el) => el.child(badge(String(waits), t.blocked, t.background))).when(flat, (el) => el.child(count)).child(pulse(t, c.state)))
@@ -113,9 +124,9 @@ export function side(view, t, cx) {
     // Too narrow for a third badge beside the phase: it goes on a line of its own, and the project gives way.
     const tight = wide < 220 && Boolean(w.id) && Boolean(w.decision || w.state === "blocked" || gone);
     return h_flex().id(`wk-c-${w.key}`).flex_none().w_full().items_stretch().rounded(7).overflow_hidden().cursor_pointer()
-      .bg(on ? t.selected : t.surface).hover((s) => s.bg(t.hover))
+      .map(chosen(t, on))
       .on_click(() => visit(w)).on_mouse_down("right", menu(w))
-      .child(div().w(2).flex_none().bg(on ? t.accent : w.decision || w.state === "blocked" ? t.blocked : `${t.chrome.slice(0, 7)}00`))
+      .child(div().w(on ? 3 : 2).flex_none().bg(on ? t.accent : w.decision || w.state === "blocked" ? t.blocked : `${t.chrome.slice(0, 7)}00`))
       .child(v_flex().flex_1().min_w(0).px(8).py(6).gap(4)
         .child(h_flex().gap(7).items_center().child(icon(t, w))
           .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(gone ? t.muted : t.foreground).child(name))

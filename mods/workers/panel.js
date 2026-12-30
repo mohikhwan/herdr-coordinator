@@ -9,6 +9,7 @@ import { visit, edit, startCoordinator } from "./side.js";
 import * as overview from "./overview.js";
 import * as ask from "./ask.js";
 import { greeting, refresh as refreshSky } from "./greeting.js";
+import * as busy from "./busy.js";
 import { tr, mark, retell, lang, called } from "./i18n.js";
 
 const TABS = [["short", mark("Ringkas")], ["detail", mark("Detail")], ["history", mark("Riwayat")]];
@@ -90,18 +91,22 @@ const big = (text) => div().truncate().text_size(18).font_semibold().child(text)
 const width = () => node(layout(), "panel")?.size?.px ?? 368;
 const small = (t, text, color = "dim") => div().truncate().text_size(11).text_color(t[color]).child(text);
 // One of the four figures: its own color, a glow of it in the corner and its picture (both from art/make.py),
-// and the number first. The picture gets smaller, then goes, when the panel is too narrow for both.
-// The colors are the pictures', laid thinly over the theme's own, so the texts keep the theme's contrast.
+// and the number first. The colors are the pictures', laid thinly over the theme's own, so the texts keep the
+// theme's contrast. The four look like one set: on one line, and as heavy as each other to the eye. The robot is small on
+// its slab, so its picture is a third wider. `most` is the longest of the four numbers; in a narrow panel all pictures
+// and numbers get smaller together, then the pictures go.
 const HUES = { workers: "#5b8def", cost: "#e5a93c", issue: "#ea6a5a", review: "#43b581" };
-function figure(t, art, title, number, more, open, tip) {
-  const hue = HUES[art], inside = (width() - 32) / 2 - 22, free = inside - [...number].length * 12.5, wide = free >= 58 && inside - title.length * 7 >= 50, size = wide ? 56 : inside - [...number].length * 10.5 >= 36 ? 36 : 0;
+const PLATE = { icon: { w: 48, h: 48, slab: 38.1, side: 4.95, foot: 1 }, crew: { w: 60, h: 56, slab: 52.4, side: 3.8, foot: 1.1 } }; // where the slab is in each kind of picture
+function figure(t, art, title, number, more, open, tip, crew, most = [...number].length) {
+  const hue = HUES[art], inside = (width() - 32) / 2 - 22, large = inside - most * 12.5 >= 36, room = inside - most * (large ? 12.5 : 10.5), plain = room >= 24 ? Math.min(37, Math.floor(room)) : 0;
+  const p = PLATE[crew ? "crew" : "icon"], slab = crew ? Math.min(plain * 1.35, inside - [...number].length * (large ? 12.5 : 10.5)) : plain, k = slab / p.slab;
   return v_flex().id(`wp-c-${art}`).relative().flex_1().min_w(0).overflow_hidden().rounded(8).border_1().border_color(`${hue}55`).bg(t.surface)
     .when(Boolean(tip), (el) => el.tooltip(tip)).when(Boolean(open), (el) => el.cursor_pointer().hover((s) => s.border_color(hue).bg(t.hover)).on_click(open))
     .child(image(`mods/workers/art/glow-${art}.svg`).absolute().right(0).top(0).w(220).h(110))
-    .when(size > 0, (el) => el.child(image(`mods/workers/art/${art}.svg`).absolute().right(wide ? 5 : 7).top(wide ? 5 : 22).size(size)))
+    .when(slab > 0, (el) => el.child(div().absolute().right(9 - p.side * k).top(74 - (p.h - p.foot) * k).child(crew ? busy.robot(t, crew, p.w * k) : image(`mods/workers/art/${art}.svg`).w(p.w * k).h(p.h * k))))
     .child(v_flex().w_full().p(10).gap(4)
       .child(div().truncate().text_size(10).font_semibold().text_color(t.muted).child(title.toUpperCase()))
-      .child(h_flex().h(34).items_center().child(div().truncate().text_size(wide ? 23 : 19).font_bold().child(number))).children(more));
+      .child(h_flex().h(42).items_center().child(div().truncate().text_size(large ? 23 : 19).font_bold().child(number))).children(more));
 }
 const facts = (t, list) => v_flex().w_full().gap(5).children(list.map(([name, value]) => h_flex().gap(10).items_start().text_size(12).child(div().w(104).flex_none().text_color(t.dim).child(name)).child(div().flex_1().min_w(0).child(value ?? "–"))));
 
@@ -250,12 +255,13 @@ function coordinator(view, t, all, cx, now) {
   const { workers } = all, { mine } = share(now, workers), asks = workers.filter((w) => w.decision), blocked = stuck(all), g = overview.cache.github;
   const today = Object.values(cache.stats ?? {}).reduce((sum, s) => sum + (s.usage?.today ?? 0), 0);
   const { active, open } = tally(all), pair = (a, b) => h_flex().flex_none().w_full().gap(8).items_stretch().child(a).child(b), note = (text) => small(t, text, "muted");
+  const numbers = [`${active} / ${open}`, cache.stats ? `≈${money(today)}` : "…", g ? String(g.assigned.issueCount) : "…", g ? String(g.asked.issueCount) : "…"], most = Math.max(...numbers.map((n) => [...n].length));
   return [
     greeting(view, t),
-    pair(figure(t, "workers", tr("Buruh"), `${active} / ${open}`, [note(tr("aktif / terbuka")), meter(t, open ? (active / open) * 100 : 0, HUES.workers)], null, tr("Buruh yang sedang bekerja, dari semua buruh yang tab-nya terbuka. MANDOR tidak dihitung.")),
-      figure(t, "cost", tr("Biaya hari ini"), cache.stats ? `≈${money(today)}` : "…", [note(tr("harga API, Claude saja"))], null, tr("Perkiraan dari token yang dipakai hari ini dan harga API. Hanya sesi Claude."))),
-    pair(figure(t, "issue", tr("Issue"), g ? String(g.assigned.issueCount) : "…", [note(g ? tr("{0} buatan Anda", g.created.issueCount) : "")], () => run("mod.open", { name: "github-issues" })),
-      figure(t, "review", tr("PR perlu review"), g ? String(g.asked.issueCount) : "…", [note(g ? tr("{0} buatan Anda", g.mine.issueCount) : "")], () => run("mod.open", { name: "github-prs" }))),
+    pair(figure(t, "workers", tr("Buruh"), numbers[0], [note(tr("aktif / terbuka")), meter(t, open ? (active / open) * 100 : 0, HUES.workers)], null, tr("Buruh yang sedang bekerja, dari semua buruh yang tab-nya terbuka. MANDOR tidak dihitung."), busy.scene(active, cx), most),
+      figure(t, "cost", tr("Biaya hari ini"), numbers[1], [note(tr("harga API, Claude saja"))], null, tr("Perkiraan dari token yang dipakai hari ini dan harga API. Hanya sesi Claude."), null, most)),
+    pair(figure(t, "issue", tr("Issue"), numbers[2], [note(g ? tr("{0} buatan Anda", g.created.issueCount) : "")], () => run("mod.open", { name: "github-issues" }), null, null, most),
+      figure(t, "review", tr("PR perlu review"), numbers[3], [note(g ? tr("{0} buatan Anda", g.mine.issueCount) : "")], () => run("mod.open", { name: "github-prs" }), null, null, most)),
     crew(view, t, all, now),
     ...blocked.map((w) => permit(view, t, w)),
     ...asks.map((w) => question(view, t, w, cx)),
@@ -323,7 +329,7 @@ export function panel(view, t, cx) {
   if (shown !== view.shown) { view.shown = shown; view.problem = ""; view.problemAt = view.sure = null; view.dropping = null; cx.timer.after(0, (cx) => { view.text.set_value(cache.drafts.get(shown) ?? ""); cx.notify(); }); }
   if (onScreen()) {
     if (cache.asking !== view && cache.state && (cache.asking || Date.now() - cache.statsAt > FRESH)) cx.timer.after(0, (cx) => cx.spawn((cx) => figures(view, cx)));
-    if (!w) { overview.refresh(view, cx); refreshSky(cx); }
+    if (!w) { overview.refresh(view, cx); refreshSky(cx); busy.askCalm(cx); }
     if (!w && stuck(all).some((x) => !ask.asked.has(x.terminal))) watch(view, cx);
   }
   const s = cache.stats?.[shown], live = w ? w.live : now.live, asked = w?.decision?.kind === "question";
