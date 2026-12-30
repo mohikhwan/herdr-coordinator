@@ -12,27 +12,31 @@ All names, projects, tickets, messages and accounts in the screenshots are made 
 
 ### Inbox
 
-A list of things waiting for you: to-dos, replies, reviews and decisions. You can write items yourself, or agents can add them with `inbox.py`. Each item has a status (Todo, In progress, Waiting, Done) and labels that you make yourself. Send an item to a worker, and the worker reports on that same item; only you mark it as done. The Inbox button shows the number of open items.
+A list of things waiting for you: to-dos, replies, reviews and decisions. You can write items yourself, or agents can add them with `inbox.py`. Each item has a status (Todo, In progress, Waiting, Done) and labels that you make yourself. Send an item to a worker, and the worker reports on that same item; only you mark it as done. Search, sort, and filter by several labels, kinds or sources at once. The Inbox button shows the number of open items.
 
 ![Inbox: a list of items on the left, the selected item with its status, notes and history on the right](docs/screenshots/inbox.png)
 
 ### Kanban and Worker
 
-One card per worker, in the Idle, Research, Developing, Testing, Audit or Complete column. A red mark means the worker is waiting for your decision or permission. **+ Assign** gives a task to Claude Code, Gemini CLI, Codex or Antigravity, in a separate worktree if needed.
+The Kanban has two tabs. **Inbox** shows the Inbox items by status; drag a card to another column to change it. **Workers** has one card per worker, in the Idle, Research, Developing, Testing, Audit or Complete column. A red mark means the worker is waiting for your decision or permission. The **+** beside Workers in the sidebar gives a task to Claude Code, Gemini CLI, Codex or Antigravity, in a separate worktree if needed.
 
 ![Kanban: worker cards in six columns, filters by coordinator and project, one card red because it needs a decision](docs/screenshots/kanban.png)
 
-The sidebar shows your coordinators and every worker, grouped by project. The **Worker** panel on the right starts with an overview: a greeting, active workers, today's estimated cost, issues and pull requests to review. Below it are your coordinators and everything that waits for you. Opening a worker shows its report, history, Git state and estimated cost.
+The sidebar shows your coordinators and every worker, grouped by project. The one whose tab is open is outlined. The **Worker** panel on the right starts with an overview: a greeting, active workers (a small robot works while one is active, and rests otherwise), today's estimated cost, issues and pull requests to review. Below it are your coordinators and everything that waits for you. Opening a worker shows its report, history, Git state and estimated cost.
 
 <img src="docs/screenshots/sidebar-worker.png" alt="Sidebar with two coordinators and their workers grouped by project" width="250"> <img src="docs/screenshots/worker-panel.png" alt="Worker panel with the greeting card, four figures, two coordinators, a permission request and a decision" width="380">
 
-**Permissions and decisions.** When a worker asks for permission, the panel shows the command with **Allow once** and **Refuse**. When it asks for a decision, it shows the options the worker gave. An answer is sent only when you click it. Nothing is approved automatically, there is no "approve all", and the tracker refuses answers from a coordinator. The buttons read the permission prompts of Claude Code and Antigravity; for other agents, or a prompt they don't recognize, use **Open worker** and answer in the terminal.
+**Permissions and decisions.** When a worker asks for permission, the panel shows the command with **Allow once** and **Refuse**. When it asks for a decision, it shows the options the worker gave. When an agent asks whether it may work in a new folder, the panel shows the folder with **Trust folder** and **Refuse**. An answer is sent only when you click it. Nothing is approved automatically, there is no "approve all", and the tracker refuses answers from a coordinator. The buttons read the permission prompts of Claude Code and Antigravity; for other agents, or a prompt they don't recognize, use **Open worker** and answer in the terminal.
 
 **Several coordinators.** You can have more than one, each with its own name, icon and agent. A worker belongs to the coordinator that started it and reports only to that one. Only you can add, change or remove coordinators and move workers between them.
 
 A coordinator follows [`COORDINATOR.md`](mods/workers/COORDINATOR.md). To use your own instructions, put a copy at `~/.config/herdr-app/workers/COORDINATOR.md`. The shipped instructions tell it to answer in Indonesian, and workers are asked to update the board in Indonesian, whichever interface language you choose.
 
-**The greeting card** shows a name and the weather only if you fill them in with its gear button.
+**The greeting card** shows a name and the weather only if you fill them in with its gear button. Its picture follows the time of day and the weather, and moves while the Herdr window is active. That redraws the window all the time and takes some CPU; Reduce Motion in the macOS settings stops it and the robot.
+
+### Clock
+
+A digital clock under the Spaces list, with a short saying that changes every hour. The icons beside its title switch to a **pomodoro** (25/5, 50/10 or 15/3 minutes of work and break, with a notification and a sound) or a **stopwatch**. Both keep counting while the clock is folded or the app is closed. Click the title to fold it; drag its top edge to change its height.
 
 ### Slack
 
@@ -98,7 +102,7 @@ Back up `~/.config/herdr-app` first. The commands below overwrite mods with the 
 git clone https://github.com/mohikhwan/herdr-coordinator.git
 cd herdr-coordinator
 cp -R mods shared-ui ~/.config/herdr-app/
-for m in inbox workers slack jira sentry github-issues github-prs claude-usage google-ai-quota language toolbar-settings; do
+for m in inbox workers slack jira sentry github-issues github-prs claude-usage google-ai-quota language toolbar-settings clock; do
   herdr-app check ~/.config/herdr-app/mods/$m
 done
 ```
@@ -126,7 +130,7 @@ herdr-app do layout.switch --name herdr-coordinator
 |---|---|
 | `patches/tabs-names.patch` | Adds the Inbox, Kanban, Slack, Jira, Sentry, Issues, PR and Worker buttons and their settings, adds space between buttons, removes the Editor button |
 | `patches/spaces-sidebar.patch` | Lets the Spaces list fold, and adds the interface language |
-| `layouts/herdr-coordinator.json` | A layout of its own, based on the Power Tools one: coordinators and workers in the sidebar, the Worker panel, and quotas and language in the bottom row. Your other layouts stay as they are |
+| `layouts/herdr-coordinator.json` | A layout of its own, based on the Power Tools one: coordinators, workers and a clock in the sidebar, the Worker panel, and quotas and language in the bottom row. Your other layouts stay as they are |
 
 **3. Connect the services you use** (all optional). Each menu has a connection screen; enter the token there, never in a chat with an agent.
 
