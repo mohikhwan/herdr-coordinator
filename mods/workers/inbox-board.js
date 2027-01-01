@@ -14,9 +14,14 @@ const MANY = { done: 15 }, PAGE = 40;
 const GAP = 10, PAD = 12; // between the columns, and around them
 const cache = { items: null, labels: [], error: "" };
 
-// Keeps view.stages: { drag, moving: where a card goes until inbox.py answers, failed: why one didn't, open, more }.
+const NONE = "-"; // the items without a label, or without a project; no label's id and no folder is called so
+// An item's project is its folder's name, as its card says and as a worker's is on the other board.
+const projectOf = (item) => (item.folder && item.folder !== home() ? item.folder.split("/").filter(Boolean).pop() ?? null : null);
+
+// Keeps view.stages: { drag, moving: where a card goes until inbox.py answers, failed: why one didn't, open, more,
+// label and project: what is picked above the columns, or null for all }.
 export function setup(view, cx) {
-  view.stages = { drag: null, moving: new Map(), failed: null, open: null, more: {}, turn: 0, applied: 0, dropped: 0 };
+  view.stages = { drag: null, moving: new Map(), failed: null, open: null, more: {}, label: null, project: null, turn: 0, applied: 0, dropped: 0 };
   cx.spawn(async (cx) => {
     await apply(view, { op: "read" }, cx).catch((e) => { cache.error = say(e); });
     for (;;) {
@@ -97,7 +102,7 @@ export function drop(view, e, cx) {
 function card(view, t, item, close, floating) {
   const s = view.stages, id = floating ? "float" : item.id, now = at(view, item), [, word, icon, color] = STAGES.find(([x]) => x === now), busy = s.moving.has(item.id), dragged = !floating && s.drag?.live && s.drag.id === item.id;
   const labels = cache.labels.filter((l) => item.labels?.includes(l.id)), worker = item.sent && agents().find((a) => a.address === item.sent.terminal), failed = s.failed?.id === item.id ? s.failed.text : "";
-  const from = item.from !== "me" && item.from !== "saya" && tr("dari {0}", called(item.from)), folder = item.folder && item.folder !== home() && item.folder.split("/").pop();
+  const from = item.from !== "me" && item.from !== "saya" && tr("dari {0}", called(item.from)), folder = projectOf(item);
   return v_flex().id(`ib-${id}`).flex_none().w_full().px(10).py(9).gap(6).rounded(8).border_1().border_color(failed ? t.blocked : floating ? t.accent : t.border).bg(t.surface).cursor_pointer().hover((x) => x.bg(t.hover)).when(Boolean(dragged || busy), (el) => el.opacity(0.45))
     .when(!floating, (el) => el.tooltip(tr("Klik untuk membuka di Inbox · seret untuk mengubah status")).on_mouse_down("left", (e) => press(view, item, e))
       .on_click(() => { if (s.drag?.live || Date.now() - s.dropped < 300) return; setShared("inbox.ask", item.id); close(); run("mod.open", { name: "inbox" }); }))
@@ -111,11 +116,32 @@ function card(view, t, item, close, floating) {
     .child(ui.under(t, [item.id, tr(kindOf(item)[1]), from, folder, tr("{0} lalu", span(Date.now() - (item.done ?? item.updated)))].filter(Boolean).join(" · ")));
 }
 
+// The labels and projects in use, a row of each, as the workers' board has its coordinators and projects.
+// A pick that no item has any more counts as none, without forgetting it.
+function choices(view) {
+  const all = cache.items ?? [], s = view.stages;
+  const labels = cache.labels.filter((l) => all.some((i) => i.labels?.includes(l.id))), known = new Set(labels.map((l) => l.id)), bare = (i) => !i.labels?.some((id) => known.has(id));
+  const projects = [...new Set(all.map(projectOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const offer = (ids, rest) => (ids.length ? [...ids, ...(rest ? [NONE] : [])] : []), ofLabel = offer([...known], all.some(bare)), ofProject = offer(projects, all.some((i) => !projectOf(i)));
+  const label = ofLabel.includes(s.label) ? s.label : null, project = ofProject.includes(s.project) ? s.project : null;
+  return { labels, ofLabel, ofProject, label, project, fits: (i) => (!label || (label === NONE ? bare(i) : i.labels?.includes(label))) && (!project || (projectOf(i) ?? NONE) === project) };
+}
+
+export function filters(view, t) {
+  const s = view.stages, c = choices(view), chip = (id, text, on, action, o) => ui.chip(t, id, text, on, action, { max: 220, ...o });
+  if (c.ofLabel.length < 2 && c.ofProject.length < 2) return null;
+  return ui.filters(t)
+    .when(c.ofLabel.length > 1, (el) => el.child(ui.wrap([null, ...c.ofLabel].map((id) => { const l = c.labels.find((x) => x.id === id);
+      return chip(`ib-l-${id}`, l?.name ?? (id ? tr("Tanpa label") : tr("Semua label")), c.label === id, () => { s.label = id; }, l ? { dot: shade(t, l) } : {}); }))))
+    .when(c.ofProject.length > 1, (el) => el.child(ui.wrap([null, ...c.ofProject].map((id) => chip(`ib-p-${id}`, id === NONE ? tr("Tanpa project") : id ?? tr("Semua project"), c.project === id, () => { s.project = id; })))));
+}
+
 export function stages(view, t, close) {
   const s = view.stages, d = s.drag?.live ? s.drag : null, dragged = d && cache.items?.find((i) => i.id === d.id);
   if (!cache.items) return div().flex_1().min_h(0).p(PAD).child(cache.error ? ui.wrong(t, cache.error) : ui.loading(t, tr("Membuka inbox…")));
+  const { fits } = choices(view);
   const column = ([id, label, icon, color]) => {
-    const mine = cache.items.filter((i) => at(view, i) === id).sort((a, b) => (b.done ?? b.updated) - (a.done ?? a.updated)), most = s.more[id] ?? MANY[id] ?? PAGE;
+    const mine = cache.items.filter((i) => at(view, i) === id && fits(i)).sort((a, b) => (b.done ?? b.updated) - (a.done ?? a.updated)), most = s.more[id] ?? MANY[id] ?? PAGE;
     const target = dragged && d.over === id && at(view, dragged) !== id;
     return v_flex().flex_1().min_w(0).h_full().min_h(0).rounded(8).border_1().border_color(target ? t.accent : t.border).bg(target ? t.selected : t.background)
       .child(h_flex().flex_none().h(36).px(12).gap(8).items_center().child(svg(icon).size(14).flex_none().text_color(t[color])).child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(target ? t.foreground : t.muted).child(target ? tr("Lepas di sini: {0}", tr(label)) : tr(label))).child(div().text_size(11.5).text_color(t.dim).child(String(mine.length))))

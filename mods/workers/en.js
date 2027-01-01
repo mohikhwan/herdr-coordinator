@@ -256,6 +256,9 @@ export default {
   "Klik untuk membuka di Inbox · seret untuk mengubah status": "Click to open in the Inbox · drag to change the status",
   "Lepas di sini: {0}": "Drop here: {0}",
   "Tidak ada item.": "No items.",
+  "Semua label": "All labels",
+  "Tanpa label": "No label",
+  "Tanpa project": "No project",
   "Percaya folder ini?": "Trust this folder?",
   "Percayai folder": "Trust folder",
   "Agen boleh membaca, mengubah, dan menjalankan file di folder ini. Kalau ditolak, agennya keluar.": "The agent may read, change and run files in this folder. If refused, the agent quits."

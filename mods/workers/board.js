@@ -6,7 +6,7 @@ import { cache, roster, span, groupName, PHASES } from "./data.js";
 import { icon, number, owner, pulse, CHROME, waiting, WORDS } from "./parts.js";
 import * as ui from "./modal.js";
 import { visit } from "./side.js";
-import { stages, open as waitingItems } from "./inbox-board.js";
+import { stages, filters, open as waitingItems } from "./inbox-board.js";
 import { tr } from "./i18n.js";
 
 const TAB = "workers.board"; // in shared state: the tab shown last, "inbox" or "workers"
@@ -39,7 +39,7 @@ export function board(view, t) {
         ui.corner([ui.icon(t, "wb-close", CHROME("x"), tr("Tutup (Esc)"), close)])] }))
     .when(!inbox && (several || groups.length > 1), (el) => el.child(ui.filters(t)
       .when(several, (el) => el.child(ui.wrap([null, ...bosses].map((c) => ui.chip(t, `wb-c-${c?.id}`, c?.name ?? tr("Semua mandor"), whose === (c?.id ?? null), () => { view.whose = c?.id ?? null; }, { max: 220, ...(c ? { icon: `mods/workers/icons/${c.icon}.svg` } : {}) }))))).when(groups.length > 1, (el) => el.child(ui.wrap([null, ...groups].map((g) => ui.chip(t, `wb-p-${g}`, g ?? tr("Semua project"), only === g, () => { view.only = g; })))))))
-    .when(inbox, (el) => el.child(stages(view, t, close)))
+    .when(inbox, (el) => el.children([filters(view, t)].filter(Boolean)).child(stages(view, t, close)))
     .when(!inbox && (!known || !workers.length), (el) => el.child(div().flex_none().px(12).pt(12).child(known ? ui.none(t, tr("Belum ada buruh.")) : ui.loading(t, tr("Membuka papan…")))))
     .when(!inbox, (el) => el.child(h_flex().flex_1().min_h(0).items_stretch().p(12).gap(10).children(PHASES.map(column))));
 }
