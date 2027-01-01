@@ -32,6 +32,9 @@ can be given as "-" and written to standard input.
 """
 import argparse, datetime, fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, uuid
 
+sys.dont_write_bytecode = True  # a new file in this folder would reload the mod
+import spend
+
 HOME = os.path.expanduser("~")
 APP = os.environ.get("HERDR_APP_HOME") or os.path.join(HOME, ".config/herdr-app")
 ROOT = os.path.join(HOME, "Projects")
@@ -625,6 +628,11 @@ def resume(folder, id):
 
 # --- figures ---
 
+def spent(x):
+    """A worker's or a coordinator's tokens and price: {calls, cost, today, ...}, or None without figures."""
+    return usage(x["session"]) if x["agent"] == "claude" else spend.usage(x, HOME, PRICES)
+
+
 def usage(session):
     """Tokens and their price at API rates, from Claude Code's own transcript and its helpers'."""
     main = glob.glob(os.path.join(HOME, ".claude/projects/*", f"{session}.jsonl")) if session else []
@@ -648,17 +656,20 @@ def usage(session):
                 seen[m.get("id") or o.get("uuid")] = (u, model, at)
                 if path == main[0]:
                     last = (u, model, at, o.get("effort"))
-    out = {"calls": len(seen), "input": 0, "output": 0, "read": 0, "write": 0, "cost": 0.0, "today": 0.0, "priced": True, "model": None, "effort": None, "context": 0, "window": 1000000, "at": None}
+    out = {"calls": len(seen), "input": 0, "output": 0, "read": 0, "write": 0, "cost": 0.0, "today": 0.0, "priced": True, "model": None, "effort": None, "context": 0, "window": 1000000, "at": None, "days": {}}
     for u, model, at in seen.values():
         n = lambda k, d=u: d.get(k) or 0
         write, hour = n("cache_creation_input_tokens"), n("ephemeral_1h_input_tokens", u.get("cache_creation") or {})
         out["input"] += n("input_tokens"); out["output"] += n("output_tokens"); out["read"] += n("cache_read_input_tokens"); out["write"] += write
         price = next((p for p in PRICES if model.startswith(p[0])), None)
+        tokens = (n("input_tokens"), n("output_tokens"), n("cache_read_input_tokens"), write)
         if not price:
             out["priced"] = False
+            spend.add(out["days"], at.timestamp(), tokens, None)
             continue
         cost = (n("input_tokens") * price[1] + n("output_tokens") * price[2] + n("cache_read_input_tokens") * price[3] + ((write - hour) * 1.25 + hour * 2) * price[1]) / 1e6
         out["cost"] += cost
+        spend.add(out["days"], at.timestamp(), tokens, cost)
         if at.astimezone().date() == today:
             out["today"] += cost
     if last:
@@ -776,8 +787,9 @@ def main():
             for w in mine:
                 print("\t".join([w["id"], w["project"], w["agent"], w["status"] + (" (archived)" if w["archived"] else ""), w["title"], f"NEEDS A DECISION: {w['decision']['text']}" if w["decision"] else f"next: {w['next'] or '-'}"] + [f"of {w['owner']} {boss(state, w['owner'])['name']}"] * several))
             return
-        out = {w["id"]: {"usage": usage(w["session"]), "git": git(w["folder"])} for w in shown}
-        out.update({c["id"]: {"usage": usage(c["session"]), "git": None} for c in state["coordinators"]})
+        # Archived ones too, for the figures of a day, week or month: what they used was used.
+        made, on = spend.commits(state["workers"] + state["coordinators"], HOME), {w["id"] for w in shown}
+        out = {x["id"]: {"agent": x["agent"], "usage": spent(x), "git": git(x["folder"]) if x["id"] in on else None, "commits": made[x["id"]]} for x in state["workers"] + state["coordinators"]}
         return print(json.dumps(out, ensure_ascii=False))
 
     text = clean(a.get("text"), op, 40000 if op == "report" else 4000, op in ("progress", "decide"))

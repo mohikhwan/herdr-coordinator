@@ -8,6 +8,7 @@ import { badge, number, phase, decision, project, icon, crest, owner, pulse, chi
 import { visit, edit, startCoordinator } from "./side.js";
 import * as overview from "./overview.js";
 import * as ask from "./ask.js";
+import { openSpend, openTeam } from "./modals.js";
 import { greeting, refresh as refreshSky } from "./greeting.js";
 import * as busy from "./busy.js";
 import { tr, mark, retell, lang, called } from "./i18n.js";
@@ -258,8 +259,8 @@ function coordinator(view, t, all, cx, now) {
   const numbers = [`${active} / ${open}`, cache.stats ? `≈${money(today)}` : "…", g ? String(g.assigned.issueCount) : "…", g ? String(g.asked.issueCount) : "…"], most = Math.max(...numbers.map((n) => [...n].length));
   return [
     greeting(view, t),
-    pair(figure(t, "workers", tr("Buruh"), numbers[0], [note(tr("aktif / terbuka")), meter(t, open ? (active / open) * 100 : 0, HUES.workers)], null, tr("Buruh yang sedang bekerja, dari semua buruh yang tab-nya terbuka. MANDOR tidak dihitung."), busy.scene(active, cx), most),
-      figure(t, "cost", tr("Biaya hari ini"), numbers[1], [note(tr("harga API, Claude saja"))], null, tr("Perkiraan dari token yang dipakai hari ini dan harga API. Hanya sesi Claude."), null, most)),
+    pair(figure(t, "workers", tr("Buruh"), numbers[0], [note(tr("aktif / terbuka")), meter(t, open ? (active / open) * 100 : 0, HUES.workers)], openTeam, tr("Buruh yang sedang bekerja, dari semua buruh yang tab-nya terbuka. MANDOR tidak dihitung."), busy.scene(active, cx), most),
+      figure(t, "cost", tr("Biaya hari ini"), numbers[1], [note(tr("Estimasi harga API"))], openSpend, tr("Klik untuk rincian per sesi"), null, most)),
     pair(figure(t, "issue", tr("Issue"), numbers[2], [note(g ? tr("{0} buatan Anda", g.created.issueCount) : "")], () => run("mod.open", { name: "github-issues" }), null, null, most),
       figure(t, "review", tr("PR perlu review"), numbers[3], [note(g ? tr("{0} buatan Anda", g.mine.issueCount) : "")], () => run("mod.open", { name: "github-prs" }), null, null, most)),
     crew(view, t, all, now),
@@ -299,8 +300,8 @@ function short(view, t, w, s) {
       .when(several(), (el) => el.child(chip(t, "wp-move", tr("Mandor: {0}", w.of.name), (_e, cx) => { view.moving = view.moving === w.id ? null : w.id; cx.notify(); }, { on: view.moving === w.id, path: `mods/workers/icons/${w.of.icon}.svg`, tip: tr("Pindahkan buruh ini ke mandor lain") }))),
     ...(several() && view.moving === w.id ? [h_flex().flex_none().flex_wrap().gap(5).items_center().child(small(t, tr("Pindahkan ke:"))).children(roster().bosses.filter((c) => c.id !== w.of.id).map((c) => chip(t, `wp-mv-${c.id}`, c.name, (_e, cx) => act(view, cx, ["assign", w.id, c.id], () => { view.moving = null; choose(w.id); }), { path: `mods/workers/icons/${c.icon}.svg` })))] : []),
     h_flex().flex_none().w_full().gap(8).items_stretch()
-      .child(card(t, tr("Biaya"), big(u?.priced ? `≈${money(u.cost)}` : "–"), small(t, u ? tr("hari ini {0}", money(u.today)) : w.agent === "claude" ? tr("belum ada data") : tr("hanya untuk Claude"))))
-      .child(card(t, tr("Konteks"), big(u ? `${((u.context / u.window) * 100).toFixed(1)}%` : "–"), meter(t, u ? (u.context / u.window) * 100 : 0), small(t, u ? `${count(u.context)} / ${count(u.window)}` : ""))),
+      .child(card(t, tr("Biaya"), big(u?.priced ? `≈${money(u.cost)}` : "–"), small(t, u ? tr("hari ini {0}", money(u.today)) : w.agent === "gemini" ? tr("tidak tersedia") : tr("belum ada data"))))
+      .child(card(t, tr("Konteks"), big(u?.window ? `${((u.context / u.window) * 100).toFixed(1)}%` : "–"), meter(t, u?.window ? (u.context / u.window) * 100 : 0), small(t, u?.window ? `${count(u.context)} / ${count(u.window)}` : ""))),
     h_flex().flex_none().w_full().gap(8).items_stretch()
       .child(card(t, "Git", div().truncate().text_size(13).font_medium().child(g?.branch ?? tr("bukan repo")), small(t, g ? tr("{0} file berubah · {1}", g.changed, g.upstream ? `↑${g.ahead ?? 0} ↓${g.behind ?? 0}` : tr("belum ada upstream")) : "")))
       .child(card(t, tr("Aktivitas"), div().truncate().text_size(13).font_medium().child(tr("{0} lalu", span(Date.now() - w.updated))), small(t, tr("{0} catatan", w.events.length)))),
@@ -312,8 +313,8 @@ function short(view, t, w, s) {
 function detail(t, w, s) {
   const u = s?.usage, g = s?.git;
   return [
-    section(t, tr("01 Token & biaya"), u ? facts(t, [[tr("Biaya"), u.priced ? tr("≈{0} (harga API)", money(u.cost)) : tr("harga model tidak dikenal")], [tr("Hari ini"), `≈${money(u.today)}`], [tr("Panggilan"), `${u.calls} · ${u.model ?? ""}`], ["Output", count(u.output)], [tr("Cache dibaca"), count(u.read)], [tr("Cache ditulis"), count(u.write)], [tr("Input baru"), count(u.input)], [tr("Konteks"), `${count(u.context)} / ${count(u.window)}`]])
-      : div().text_size(12).text_color(t.dim).child(w.agent === "claude" ? tr("Belum ada data sesi.") : tr("{0} tidak menyediakan data token di sini.", agentName(w)))),
+    section(t, tr("01 Token & biaya"), u ? facts(t, [[tr("Biaya"), u.priced ? tr("≈{0} (harga API)", money(u.cost)) : tr("harga model tidak dikenal")], [tr("Hari ini"), `≈${money(u.today)}`], [tr("Panggilan"), `${u.calls} · ${u.model ?? ""}`], ["Output", count(u.output)], [tr("Cache dibaca"), count(u.read)], [tr("Cache ditulis"), count(u.write)], [tr("Input baru"), count(u.input)], [tr("Konteks"), u.window ? `${count(u.context)} / ${count(u.window)}` : null]])
+      : div().text_size(12).text_color(t.dim).child(w.agent !== "gemini" ? tr("Belum ada data sesi.") : tr("{0} tidak menyediakan data token di sini.", agentName(w)))),
     section(t, "02 Git", g ? facts(t, [["Branch", `${g.branch}@${g.commit}`], ["Commit", g.over === null ? null : tr("{0} di atas {1}", g.over, g.base)], ["Push", g.upstream ? `${g.upstream} · ↑${g.ahead ?? 0} ↓${g.behind ?? 0}` : tr("belum ada upstream")], [tr("Berubah"), tr("{0} file", g.changed)], [tr("Commit terakhir"), g.last ? `${g.last} (${g.lastAt ? stamp(g.lastAt) : ""})` : null]]) : div().text_size(12).text_color(t.dim).child(tr("Folder ini bukan repo Git."))),
     section(t, "03 Info", facts(t, [["Project", w.project], [tr("Mandor"), w.of.name], [tr("Grup"), groupName(w.group)], ["Agent", agentName(w)], ["Effort", u?.effort], ["Terminal", `${w.terminal ?? "–"} · ${w.live ? `${called(w.live.space_name)} / ${called(w.live.tab_name)}` : tr("tidak berjalan")}`], ["Folder", tilde(w.folder)], ["Tracker", w.id], [tr("Dibuat"), stamp(w.created)], [tr("Update"), stamp(w.updated)]])),
     section(t, tr("04 Brief buruh"), div().w_full().text_size(12.5).child(TextView.markdown(`wp-b-${w.id}`, w.brief).raw_html(false).selectable(true))),

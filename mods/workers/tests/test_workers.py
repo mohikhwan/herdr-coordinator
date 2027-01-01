@@ -5,7 +5,7 @@ Run: python3 mods/workers/tests/test_workers.py
 Everything is made up: hc, herdr-app, ps and the agents are small stand-ins in a folder of its own, so
 no real terminal, worker or data is touched.
 """
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import datetime, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, unittest
 from concurrent.futures import ThreadPoolExecutor
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workers.py")
@@ -279,6 +279,121 @@ class Migration(Case):
         self.save(s)
         self.ok("t1", "progress", "w1", "x")
         self.assertEqual({w["owner"] for w in self.state["workers"]}, {"c1"})
+
+
+def proto(*pairs):
+    """A protobuf message of (number, int | str | bytes), as Antigravity writes them."""
+    def varint(n):
+        out = b""
+        while True:
+            n, low = n >> 7, n & 127
+            out += bytes([low | (128 if n else 0)])
+            if not n:
+                return out
+    out = b""
+    for k, v in pairs:
+        v = v.encode() if isinstance(v, str) else v
+        out += varint(k << 3) + varint(v) if isinstance(v, int) else varint(k << 3 | 2) + varint(len(v)) + v
+    return out
+
+
+class Spending(Case):
+    """Tokens of Antigravity and Codex, from made-up files of theirs."""
+    def antigravity(self, name, folder, start, calls):
+        where = os.path.join(self.home, ".gemini/antigravity-cli/conversations")
+        os.makedirs(where, exist_ok=True)
+        db = sqlite3.connect(os.path.join(where, name + ".db"))
+        db.executescript("create table steps (idx integer, metadata blob, step_payload blob); create table gen_metadata (idx integer, data blob); create table trajectory_metadata_blob (data blob)")
+        db.execute("insert into trajectory_metadata_blob values (?)", (proto((1, "file://" + folder)),))
+        db.execute("insert into steps values (0, null, ?)", (start.encode(),))
+        for i, (new, out, read, model, at) in enumerate(calls):
+            db.execute("insert into steps values (?, ?, null)", (i + 200, proto((1, proto((1, at))))))
+            use = proto((2, new), (3, out), *([(5, read)] if read else []))
+            db.execute("insert into gen_metadata values (?, ?)", (i, proto((1, proto((4, use), (9, proto((10, proto((4, 512000))))), (19, model))), (2, bytes([(i + 200) & 127 | 128, (i + 200) >> 7])))))
+        db.commit(); db.close()
+
+    def codex(self, folder, start, model, calls):
+        where = os.path.join(self.home, ".codex/sessions/2027/01/01")
+        os.makedirs(where, exist_ok=True)
+        rows, total = [("session_meta", {"cwd": folder}), ("response_item", {"text": start}), ("turn_context", {"model": model})], 0
+        for new, read, out in calls:
+            total += new + read + out
+            info = {"total_token_usage": {"total_tokens": total}, "last_token_usage": {"input_tokens": new + read, "cached_input_tokens": read, "output_tokens": out}, "model_context_window": 272000}
+            rows += [("event_msg", {"type": "token_count", "info": info})] * 2  # written twice, counted once
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with open(os.path.join(where, f"rollout-{len(os.listdir(where))}.jsonl"), "w") as f:
+            f.writelines(json.dumps({"timestamp": now, "type": k, "payload": p}) + "\n" for k, p in rows)
+
+    def figures(self, *workers):
+        state = self.state
+        state["workers"] = list(workers)
+        self.save(state)
+        r = self.run_as(None, "stats")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.all = json.loads(r.stdout)
+        return {k: v["usage"] for k, v in self.all.items()}
+
+    def repo(self, *times):
+        where = os.path.join(self.home, "Projects/kode")
+        os.makedirs(where)
+        git = lambda *a, **env: subprocess.run(["git", "-C", where, "-c", "user.name=u", "-c", "user.email=u@x", *a], check=True, capture_output=True, env={**os.environ, **env})
+        git("init", "-q")
+        for i, at in enumerate(times):
+            git("commit", "-q", "--allow-empty", "-m", f"k{i}", GIT_AUTHOR_DATE=f"@{int(at)} +0000", GIT_COMMITTER_DATE=f"@{int(at)} +0000")
+        return where, git
+
+    def claude(self, session, folder, *spans, command="git add -A && git commit -qm x"):
+        where = os.path.join(self.home, ".claude/projects/p")
+        os.makedirs(where, exist_ok=True)
+        iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()
+        with open(os.path.join(where, session + ".jsonl"), "w") as f:
+            for i, (a, b) in enumerate(spans):
+                f.write(json.dumps({"timestamp": iso(a), "cwd": folder, "message": {"id": f"m{i}", "model": "claude-opus-5-6", "usage": {"input_tokens": 1_000_000, "output_tokens": 0}, "content": [{"type": "tool_use", "id": f"c{i}", "input": {"command": command}}]}}) + "\n")
+                f.write(json.dumps({"timestamp": iso(b), "message": {"content": [{"type": "tool_result", "tool_use_id": f"c{i}", "content": ""}]}}) + "\n")
+
+    def test_commits_by_session_and_day(self):
+        now = time.time()
+        # One commit of each session, one of the person between them, and one within both commands' time.
+        where, git = self.repo(now - 400, now - 300, now - 200, now - 100)
+        self.claude("s1", where, (now - 402, now - 398), (now - 130, now - 60))
+        self.claude("s2", where, (now - 202, now - 198), (now - 102, now - 98))
+        self.claude("s3", where, (now - 302, now - 298), command="git log")
+        people = [worker(f"w{i}", "t7", folder=where, repo=where, session=f"s{i}", owner="c1") for i in (1, 2, 3)]
+        self.figures(people[0], {**people[1], "archived": 5}, people[2])
+        made = {k: sum(v["commits"].values()) for k, v in self.all.items()}
+        self.assertEqual((made["w1"], made["w2"], made["w3"]), (1, 2, 0))
+        day = datetime.date.fromtimestamp(now).isoformat()
+        if datetime.date.fromtimestamp(now - 402).isoformat() == day:
+            self.assertEqual(self.all["w2"]["commits"], {day: 2})
+            self.assertAlmostEqual(self.all["w2"]["usage"]["days"][day]["cost"], 8)
+        # Made again on another branch and the old one dropped: still one commit.
+        git("commit", "-q", "--amend", "--allow-empty", "-m", "k3 lagi")
+        self.figures(*people)
+        self.assertEqual(sum(self.all["w2"]["commits"].values()), 2)
+
+    def test_antigravity(self):
+        now = int(time.time())
+        brief = "python3 /a/workers.py --dir /b report w7 - < file"
+        self.antigravity("a", "/p/toko", brief, [(1_000_000, 100_000, 0, "gemini-4-neon", now - 3 * 86400), (100_000, 10_000, 1_000_000, "gemini-4-neon", now)])
+        self.antigravity("b", "/p/toko", "the person's own chat", [(9_000_000, 0, 0, "gemini-4-neon", now)])
+        self.antigravity("c", "/p/toko-lain", brief, [(9_000_000, 0, 0, "gemini-4-neon", now)])
+        self.antigravity("d", "/p/toko", brief.replace("w7", "w70"), [(9_000_000, 0, 0, "gemini-4-neon", now)])
+        u = self.figures(worker("w7", "t7", agent="agy", folder="/p/toko", owner="c1"))["w7"]
+        self.assertAlmostEqual(u["cost"], 4.5 + .3 + .15 + .15)
+        self.assertAlmostEqual(u["today"], .6)
+        self.assertEqual((u["calls"], u["context"], u["window"], u["priced"]), (2, 1_100_000, 512000, True))
+
+    def test_codex(self):
+        self.codex("/p/toko", "workers.py progress w7", "gpt-6.2-sol", [(100_000, 100_000, 10_000), (100_000, 200_000, 10_000)])
+        u = self.figures(worker("w7", "t7", agent="codex", folder="/p/toko", owner="c1"))["w7"]
+        self.assertEqual(u["calls"], 2)
+        self.assertAlmostEqual(u["today"], (.2 + .01 + .1) + (.4 + .04 + .15))  # the second is a long one
+
+    def test_unknown_model_and_none(self):
+        self.codex("/p/toko", "workers.py progress w7", "gpt-9-baru", [(100, 0, 10)])
+        all_ = self.figures(*(worker(i, "t7", agent=a, folder="/p/toko", owner="c1") for i, a in (("w7", "codex"), ("w8", "agy"), ("w9", "gemini"))))
+        self.assertFalse(all_["w7"]["priced"])
+        self.assertEqual((all_["w8"], all_["w9"]), (None, None))
 
 
 class Life(Case):
