@@ -575,11 +575,10 @@ export function overviewDialog(v, t) {
 
   // Footer
   const footer = h_flex()
-    .h(40)
+    .h(32)
     .flex_none()
     .px(16)
     .items_center()
-    .justify_between()
     .border_t(1)
     .border_color(t.border)
     .child(
@@ -588,17 +587,6 @@ export function overviewDialog(v, t) {
         .text_size(11)
         .text_color(t.dim)
         .child(snap?.at ? `agy usage · ${formatClock(snap.at)}` : "agy usage --json"),
-    )
-    .child(
-      h_flex()
-        .items_center()
-        .gap(8)
-        .child(
-          textButton(t, "quota-footer-refresh", loading ? tr("Memperbarui…") : tr("Perbarui (R)"), (cx) => v.refresh(cx, true), {
-            disabled: loading,
-          }),
-        )
-        .child(textButton(t, "quota-footer-close", tr("Tutup"), () => v.close())),
     );
 
   return root.child(header).child(body).child(footer);
