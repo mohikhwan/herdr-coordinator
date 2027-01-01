@@ -5,6 +5,7 @@
 import { View } from "gpui-kit";
 import { checking, closeOverlay, exec, home, props, run, setShared, shared, theme, window as appWindow } from "herdr";
 import { overviewDialog, statusBar } from "./views.js";
+import { statusWidth } from "./quota.js";
 import { tr } from "./i18n.js";
 
 const MOD = "claude-usage";
@@ -87,12 +88,14 @@ export default class ClaudeUsage extends View {
     this.block = p.statusBlock || null;
     this.overlay = p.overlay || null;
     this.local = false;
+    this.width = null;
     if (!this.block) this.focus = cx.focus_handle();
     if (checking()) return;
     if (!this.block) this.focus.focus();
 
     const snap = this.snapshot;
     if (!snap?.data || Date.now() - snap.at > (this.block ? POLL_MS : 45_000)) this.refresh(cx);
+    this.fit();
 
     cx.timer.every(60_000, (cx) => {
       const w = appWindow();
@@ -111,6 +114,14 @@ export default class ClaudeUsage extends View {
     return typeof at === "number" && Date.now() - at < LOCK_MS;
   }
 
+  fit() {
+    if (!this.block || checking()) return;
+    const width = statusWidth(this.snapshot);
+    if (width === this.width) return;
+    this.width = width;
+    run("layout.resize", { id: this.block, px: width });
+  }
+
   refresh(cx, manual = false) {
     if (this.local || (this.refreshing && !manual)) return;
     this.local = true;
@@ -125,6 +136,7 @@ export default class ClaudeUsage extends View {
       } finally {
         this.local = false;
         setShared(LOCK_KEY, null);
+        this.fit();
         cx.notify();
       }
     });

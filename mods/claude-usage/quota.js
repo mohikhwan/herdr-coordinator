@@ -19,6 +19,15 @@ export function bucketsOf(data) {
   });
 }
 
+// The pill has room for the session and the week.
+export const miniOf = (buckets) => buckets.filter((b) => b.key === "five_hour" || b.key === "seven_day");
+
+// The same widths as the google-ai-quota pill.
+export function statusWidth(snap) {
+  const n = miniOf(bucketsOf(snap?.data)).length;
+  return n > 1 ? 192 : n ? 124 : 108;
+}
+
 export function summarize(buckets, now = Date.now()) {
   if (!buckets.length) return null;
   const lowest = buckets.reduce((a, b) => (b.remainingPct < a.remainingPct ? b : a));

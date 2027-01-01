@@ -3,7 +3,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { settings } from "herdr";
-import { COLORS, bucketsOf, buildTooltip, formatAgo, formatClock, formatCountdown, formatResetClock, healthLabel, levelColor, summarize, windowShort, windowTitle } from "./quota.js";
+import { COLORS, bucketsOf, buildTooltip, formatAgo, formatClock, formatCountdown, formatResetClock, healthLabel, levelColor, miniOf, summarize, windowShort, windowTitle } from "./quota.js";
 import { tr, retell } from "./i18n.js";
 
 const MONO = () => settings()?.font_family || "Geist Mono";
@@ -44,7 +44,7 @@ function miniBucketItem(b, t, mono) {
 export function statusBar(v, t) {
   const now = Date.now();
   const snap = v.snapshot;
-  const mini = bucketsOf(snap?.data).filter((b) => b.key === "five_hour" || b.key === "seven_day");
+  const mini = miniOf(bucketsOf(snap?.data));
   const mono = MONO();
   const loading = v.refreshing;
 
