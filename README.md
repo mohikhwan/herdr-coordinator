@@ -18,11 +18,13 @@ A list of things waiting for you: to-dos, replies, reviews and decisions. You ca
 
 ### Kanban and Worker
 
-The Kanban has two tabs. **Inbox** shows the Inbox items by status; drag a card to another column to change it. **Workers** has one card per worker, in the Idle, Research, Developing, Testing, Audit or Complete column. A red mark means the worker is waiting for your decision or permission. The **+** beside Workers in the sidebar gives a task to Claude Code, Gemini CLI, Codex or Antigravity, in a separate worktree if needed.
+The Kanban has two tabs. **Inbox** shows the Inbox items by status; drag a card to another column to change it, and filter them by label and project. **Workers** has one card per worker, in the Idle, Research, Developing, Testing, Audit or Complete column. A red mark means the worker is waiting for your decision or permission. The **+** beside Workers in the sidebar gives a task to Claude Code, Gemini CLI, Codex or Antigravity, in a separate worktree if needed.
 
 ![Kanban: worker cards in six columns, filters by coordinator and project, one card red because it needs a decision](docs/screenshots/kanban.png)
 
 The sidebar shows your coordinators and every worker, grouped by project. The one whose tab is open is outlined. The **Worker** panel on the right starts with an overview: a greeting, active workers (a small robot works while one is active, and rests otherwise), today's estimated cost, issues and pull requests to review. Below it are your coordinators and everything that waits for you. Opening a worker shows its report, history, Git state and estimated cost.
+
+Click the cost to see tokens, estimated cost and commits by session, for today, this week or this month, with totals for Antigravity, Claude and Codex. Click a column title to sort. The cost is what the tokens would cost at API prices, not what your subscription bills; Gemini CLI is not counted. Click the workers figure to see every open worker and its status.
 
 <img src="docs/screenshots/sidebar-worker.png" alt="Sidebar with two coordinators and their workers grouped by project" width="250"> <img src="docs/screenshots/worker-panel.png" alt="Worker panel with the greeting card, four figures, two coordinators, a permission request and a decision" width="380">
 
@@ -77,9 +79,9 @@ Pull requests that wait for your review, are ready to merge, have failing checks
 
 <img src="docs/screenshots/toolbar-settings.png" alt="Top-right buttons: a switch for the button names and one for every button" width="320">
 
-### Claude and Google AI usage
+### Google AI, Claude and Codex usage
 
-`claude-usage` and `google-ai-quota` show your remaining quota in the bottom row; click one for details, or hide them in Settings > Look. They are not pictured here.
+`google-ai-quota`, `claude-usage` and `codex-usage` show your remaining quota in the bottom row; click one for details, or hide them in Settings > Look. They are not pictured here.
 
 ## Requirements
 
@@ -102,7 +104,7 @@ Back up `~/.config/herdr-app` first. The commands below overwrite mods with the 
 git clone https://github.com/mohikhwan/herdr-coordinator.git
 cd herdr-coordinator
 cp -R mods shared-ui ~/.config/herdr-app/
-for m in inbox workers slack jira sentry github-issues github-prs claude-usage google-ai-quota language toolbar-settings clock; do
+for m in inbox workers slack jira sentry github-issues github-prs claude-usage codex-usage google-ai-quota language toolbar-settings clock; do
   herdr-app check ~/.config/herdr-app/mods/$m
 done
 ```
@@ -163,7 +165,9 @@ This repo contains no personal data or tokens. When you use the mods:
 - **Weather:** nothing is requested until you search for a city. Then the name you typed and the city's rounded coordinates go to [Open-Meteo](https://open-meteo.com). Your location is never detected.
 - **GitHub:** uses your `gh` login; the mods store no token.
 - **`claude-usage`** reads your Claude Code login token from the Keychain or `~/.claude/.credentials.json` to ask `api.anthropic.com` for your usage. The request is sent from inside the Herdr app, so the token does not appear in your computer's process list.
+- **`codex-usage`** reads Codex's login from `~/.codex/auth.json` and asks `chatgpt.com` for your usage, also from inside the Herdr app. OpenAI does not document this service, so it may change.
 - **`google-ai-quota`** runs `agy usage --json`, and reads Antigravity's log and login file to show which account is in use.
+- **Cost and commits** are counted on your computer, from the session files of Claude Code, Antigravity and Codex and from your Git repositories. Only figures and model names are taken from them, and nothing is sent. The files of Antigravity and Codex have no documented format, so an update of either may stop its count.
 - **Inbox and workers** are stored in `~/.config/herdr-app/inbox/` and `~/.config/herdr-app/workers/`, with copies of the worker list in `workers/backup/`.
 - **Claude coordinators and workers** may run the tracker's commands (`workers.py`) without asking each time. All other permissions follow your Claude Code settings.
 
