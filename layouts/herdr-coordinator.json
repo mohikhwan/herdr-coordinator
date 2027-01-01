@@ -244,6 +244,19 @@
         }
       }
     },
+    "codex_usage": {
+      "kind": "switch",
+      "label": "Codex Usage",
+      "description": "Compact Codex usage pill in the bottom status row.",
+      "default": true,
+      "set": {
+        "off": {
+          "codex-usage-status": {
+            "hidden": true
+          }
+        }
+      }
+    },
     "toolbar_buttons": {
       "kind": "choice",
       "label": "Top-right buttons",
@@ -551,6 +564,19 @@
               },
               "size": {
                 "px": 150
+              }
+            },
+            {
+              "id": "codex-usage-status",
+              "type": "block",
+              "content": {
+                "mod": "codex-usage",
+                "props": {
+                  "statusBlock": "codex-usage-status"
+                }
+              },
+              "size": {
+                "px": 192
               }
             },
             {

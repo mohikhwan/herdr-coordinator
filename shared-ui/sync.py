@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MODS = HERE.parent / "mods"
 DIALOGS = ("inbox", "workers", "jira", "slack", "sentry", "github-issues", "github-prs")
-SPEAK = DIALOGS + ("claude-usage", "google-ai-quota", "language", "toolbar-settings", "clock")
+SPEAK = DIALOGS + ("claude-usage", "codex-usage", "google-ai-quota", "language", "toolbar-settings", "clock")
 USES = {
     "modal.js": DIALOGS,
     "inbox-item.js": ("jira", "slack", "sentry", "github-issues"),

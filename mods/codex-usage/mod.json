@@ -1,0 +1,14 @@
+{
+  "place": "none",
+  "title": "Codex Usage",
+  "overlay": { "kind": "dialog", "width": 560, "height": 500 },
+  "palette": [
+    {
+      "title": "Codex Usage",
+      "command": "mod.open",
+      "args": { "name": "codex-usage" },
+      "group": "Usage",
+      "words": "codex openai chatgpt usage limits quota session weekly"
+    }
+  ]
+}
